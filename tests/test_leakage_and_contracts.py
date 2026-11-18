@@ -1,0 +1,522 @@
+"""Bolum 2.2 sinif sozlesmesi, bolum 7.7 sentetik sizinti testleri ve model dogrulamalari."""
+
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from kitsune.config import CLASSES
+from kitsune.data.ingestion import (
+    build_pilot_coverage_report,
+    ingest_combined_maclar_csv,
+    ingest_football_data_csv,
+    normalize_season_label,
+)
+from kitsune.data.schema import LineupStatus, validate_no_overlapping_membership
+from kitsune.data.temporal import compute_cutoff, filter_available_as_of
+from kitsune.evaluation.metrics import compute_brier_multiclass, compute_log_loss, compute_rps
+from kitsune.evaluation.walk_forward import block_bootstrap_ci, check_promotion_gate, evaluate_common_and_full
+from kitsune.features.elo_form import PointInTimeElo, PointInTimeTeamForm
+from kitsune.features.squad_context import (
+    ContextAndMarketFeatureBuilder,
+    SquadFeatureBuilder,
+    normalize_1x2_odds,
+)
+from kitsune.models.baselines import BetaLogisticModel, ClassFrequencyModel, EloProbabilityModel
+from kitsune.models.calibration import TemperatureCalibrator
+from kitsune.models.contracts import align_proba_to_adh, probs_to_prediction_df
+from kitsune.models.dixon_coles import DixonColesModel
+from kitsune.models.rich_model import FallbackModelRouter, MarketAdjustedModel, RichTabularModel
+from kitsune.pipeline.live import LivePredictionService
+
+
+def test_class_alignment_and_single_class_slice_regression() -> None:
+    """Bolum 2.2: Model farkli classes_ sirasi verse bile A, D, H ve p_home/p_draw/p_away dogru eslenir."""
+    raw = np.array(
+        [
+            [0.85, 0.05, 0.10],  # H=0.85, A=0.05, D=0.10
+            [0.10, 0.80, 0.10],  # H=0.10, A=0.80, D=0.10
+            [0.15, 0.10, 0.75],  # H=0.15, A=0.10, D=0.75
+        ]
+    )
+    aligned = align_proba_to_adh(raw, model_classes=["H", "A", "D"])
+    # Kanonik sira: (A, D, H)
+    assert aligned[0, 2] > 0.80  # H
+    assert aligned[1, 0] > 0.75  # A
+    assert aligned[2, 1] > 0.70  # D
+    assert np.allclose(aligned.sum(axis=1), 1.0)
+
+    named = probs_to_prediction_df(aligned)
+    assert named.iloc[0]["p_home"] > 0.80
+    assert named.iloc[1]["p_away"] > 0.75
+    assert named.iloc[2]["p_draw"] > 0.70
+
+    # Tek sinifli test diliminde log_loss hata vermemeli
+    single_slice_loss = compute_log_loss(np.array(["D", "D"]), aligned[[2, 2]])
+    assert np.isfinite(single_slice_loss) and single_slice_loss < 0.35
+
+    rps = compute_rps(np.array(["H", "A", "D"]), aligned)
+    brier = compute_brier_multiclass(np.array(["H", "A", "D"]), aligned)
+    assert 0.0 <= rps <= 1.0 and 0.0 <= brier <= 2.0
+
+
+def test_same_kickoff_hour_and_target_match_no_leakage() -> None:
+    """Bolum 2.3 & 7.7: Ayni saatte oynanan maclar ve hedef mac sonucu Elo/form hesabina sizmaz."""
+    ko = pd.Timestamp("2026-10-10T17:00:00Z")
+    fin = ko + pd.Timedelta(minutes=115)
+    cutoff = compute_cutoff(ko, "T-45m")
+
+    # Iki mac TAM AYNI SAATTE oynaniyor (m1 ve m2) + daha once biten m0
+    prev_ko = ko - pd.Timedelta(days=7)
+    prev_fin = prev_ko + pd.Timedelta(minutes=115)
+    fixtures = pd.DataFrame(
+        [
+            {
+                "fixture_id": "m0",
+                "league_code": "T1",
+                "season": "2026/27",
+                "home_team_id": "T1:a",
+                "away_team_id": "T1:b",
+                "kickoff_utc": prev_ko,
+                "cutoff_at": compute_cutoff(prev_ko, "T-45m"),
+                "ft_home_goals": 3.0,
+                "ft_away_goals": 0.0,
+                "match_finished_at": prev_fin,
+                "stats_available_at": prev_fin + pd.Timedelta(hours=1),
+            },
+            {
+                "fixture_id": "m1",
+                "league_code": "T1",
+                "season": "2026/27",
+                "home_team_id": "T1:a",
+                "away_team_id": "T1:c",
+                "kickoff_utc": ko,
+                "cutoff_at": cutoff,
+                "ft_home_goals": 0.0,
+                "ft_away_goals": 5.0,
+                "match_finished_at": fin,
+                "stats_available_at": fin + pd.Timedelta(hours=1),
+            },
+            {
+                "fixture_id": "m2",
+                "league_code": "T1",
+                "season": "2026/27",
+                "home_team_id": "T1:b",
+                "away_team_id": "T1:d",
+                "kickoff_utc": ko,
+                "cutoff_at": cutoff,
+                "ft_home_goals": 1.0,
+                "ft_away_goals": 1.0,
+                "match_finished_at": fin,
+                "stats_available_at": fin + pd.Timedelta(hours=1),
+            },
+        ]
+    )
+
+    elo = PointInTimeElo().compute_features(fixtures, mode="live")
+    # m1 ve m2 icin T-45m kesiminde yalniz m0 islenmis olmali; m1'in 0-5 skoru kendi veya m2 tahminini bozmaz
+    assert elo.loc[1, "elo_home_matches"] == 1
+    assert elo.loc[1, "elo_home"] > 1500.0  # m0'da T1:a 3-0 kazanmisti
+    assert elo.loc[2, "elo_home_matches"] == 1
+    assert elo.loc[2, "elo_home"] < 1500.0  # m0'da T1:b kaybetmisti
+
+    # Takim formunda da ayni kesimde sadece m0 gorunmeli ve hedef mac sonucu/puan cezasi sonradan sizmamali
+    tm_rows = pd.DataFrame(
+        [
+            {
+                "fixture_id": "m0",
+                "team_id": "T1:a",
+                "opponent_id": "T1:b",
+                "is_home": True,
+                "league_code": "T1",
+                "season": "2026/27",
+                "goals_for": 3.0,
+                "goals_against": 0.0,
+                "shots": 14.0,
+                "shots_against": 4.0,
+                "shots_on_target": 7.0,
+                "shots_on_target_against": 1.0,
+                "corners": 6.0,
+                "xg": np.nan,  # Eksik xG sifira cevrilmemeli
+                "xga": np.nan,
+                "npxg": np.nan,
+                "npxga": np.nan,
+                "points_deduction": 0.0,
+                "match_finished_at": prev_fin,
+                "event_at": prev_ko,
+                "available_at": prev_fin + pd.Timedelta(hours=1),
+                "first_seen_at": prev_fin + pd.Timedelta(hours=1),
+            },
+            # Kesim sonrasinda aciklanan puan cezasi / gecikmis istatistik
+            {
+                "fixture_id": "m1",
+                "team_id": "T1:a",
+                "opponent_id": "T1:c",
+                "is_home": True,
+                "league_code": "T1",
+                "season": "2026/27",
+                "goals_for": 0.0,
+                "goals_against": 5.0,
+                "shots": 2.0,
+                "shots_against": 15.0,
+                "shots_on_target": 0.0,
+                "shots_on_target_against": 8.0,
+                "corners": 1.0,
+                "xg": 0.2,
+                "xga": 3.5,
+                "npxg": 0.2,
+                "npxga": 3.5,
+                "points_deduction": 3.0,
+                "match_finished_at": fin,
+                "event_at": ko,
+                "available_at": fin + pd.Timedelta(hours=2),
+                "first_seen_at": fin + pd.Timedelta(hours=2),
+            },
+        ]
+    )
+    form = PointInTimeTeamForm().compute_features(fixtures.iloc[[1]], tm_rows, mode="live")
+    assert form.iloc[0]["home_goals_for_ewm"] == pytest.approx(3.0)
+    assert form.iloc[0]["home_season_points"] == pytest.approx(3.0)
+    assert np.isnan(form.iloc[0]["home_xg_ewm"])  # Eksik olcum NaN kalmali
+
+
+def test_1815_cutoff_lineup_1814_used_1817_ignored_and_future_transfer() -> None:
+    """Bolum 5 ornegi & 7.7: 19:00 macinda 18:14'te ulasan 11 kullanilir, 18:17 duzeltmesi sizmaz."""
+    ko = pd.Timestamp("2026-11-21T16:00:00Z")  # UTC+3 19:00 -> UTC 16:00, kesim 15:15Z (18:15 TR)
+    cutoff = compute_cutoff(ko, "T-45m")
+    fx_row = pd.Series(
+        {
+            "fixture_id": "fx1900",
+            "league_code": "T1",
+            "home_team_id": "T1:gs",
+            "away_team_id": "T1:fb",
+            "cutoff_at": cutoff,
+        }
+    )
+    lineups = pd.DataFrame(
+        [
+            {
+                "fixture_id": "fx1900",
+                "team_id": "T1:gs",
+                "player_id": "p_1814",
+                "lineup_kind": "official",
+                "is_starter": True,
+                "position_group": "FWD",
+                "expected_minutes": 90.0,
+                "available_at": cutoff - pd.Timedelta(minutes=1),  # 18:14
+                "first_seen_at": cutoff - pd.Timedelta(minutes=1),
+            },
+            {
+                "fixture_id": "fx1900",
+                "team_id": "T1:gs",
+                "player_id": "p_1817_late",
+                "lineup_kind": "official",
+                "is_starter": True,
+                "position_group": "FWD",
+                "expected_minutes": 90.0,
+                "available_at": cutoff + pd.Timedelta(minutes=2),  # 18:17 -> sizmamali!
+                "first_seen_at": cutoff + pd.Timedelta(minutes=2),
+            },
+        ]
+    )
+    pm = pd.DataFrame(
+        [
+            {
+                "fixture_id": "old1",
+                "player_id": "p_1814",
+                "team_id": "T1:gs",
+                "league_code": "T1",
+                "position_group": "FWD",
+                "minutes": 900.0,
+                "is_starter": True,
+                "xg": 5.0,
+                "xa": 2.0,
+                "defensive_actions": 10.0,
+                "psxg_prevented": 0.0,
+                "match_finished_at": ko - pd.Timedelta(days=10),
+                "event_at": ko - pd.Timedelta(days=10),
+                "available_at": ko - pd.Timedelta(days=10),
+                "first_seen_at": ko - pd.Timedelta(days=10),
+            },
+            {
+                "fixture_id": "old1",
+                "player_id": "p_1817_late",
+                "team_id": "T1:gs",
+                "league_code": "T1",
+                "position_group": "FWD",
+                "minutes": 900.0,
+                "is_starter": True,
+                "xg": 0.0,
+                "xa": 0.0,
+                "defensive_actions": 0.0,
+                "psxg_prevented": 0.0,
+                "match_finished_at": ko - pd.Timedelta(days=10),
+                "event_at": ko - pd.Timedelta(days=10),
+                "available_at": ko - pd.Timedelta(days=10),
+                "first_seen_at": ko - pd.Timedelta(days=10),
+            },
+        ]
+    )
+    scen_df, status = SquadFeatureBuilder().build_scenario_table(fx_row, lineups, pm, mode="live")
+    assert status == LineupStatus.RESMI.value
+    assert scen_df.iloc[0]["home_xi_strength"] > 1.0  # Yalniz p_1814 kullanildi
+
+    # Cift kulup transfer cakisma testi
+    bad_membership = pd.DataFrame(
+        [
+            {
+                "player_id": "p1",
+                "team_id": "T1:gs",
+                "is_primary_club": True,
+                "valid_from": "2026-01-01T00:00:00Z",
+                "valid_to": "2026-09-01T00:00:00Z",
+            },
+            {
+                "player_id": "p1",
+                "team_id": "T1:fb",
+                "is_primary_club": True,
+                "valid_from": "2026-08-15T00:00:00Z",
+                "valid_to": "2027-06-01T00:00:00Z",
+            },
+        ]
+    )
+    with pytest.raises(ValueError, match="Cift kulup"):
+        validate_no_overlapping_membership(bad_membership)
+
+
+def test_weather_reanalysis_closing_odds_and_live_vs_historical_parity() -> None:
+    """Bolum 7.7: Hava reanalizi ve kapanis oranlari sizmaz; live ve historical esit girdiyle esittir."""
+    ko = pd.Timestamp("2026-11-21T17:00:00Z")
+    cutoff = compute_cutoff(ko, "T-24h")
+    fixtures = pd.DataFrame(
+        [
+            {
+                "fixture_id": "fx1",
+                "league_code": "E0",
+                "home_team_id": "E0:ars",
+                "away_team_id": "E0:che",
+                "kickoff_utc": ko,
+                "cutoff_at": cutoff,
+            }
+        ]
+    )
+    ctx = pd.DataFrame(
+        [
+            {
+                "fixture_id": "fx1",
+                "temperature_c": 11.0,
+                "precipitation_mm": 0.2,
+                "wind_kph": 14.0,
+                "is_reanalysis": False,
+                "available_at": cutoff - pd.Timedelta(hours=1),
+                "first_seen_at": cutoff - pd.Timedelta(hours=1),
+                "ingested_at": cutoff - pd.Timedelta(hours=1),
+            },
+            {
+                "fixture_id": "fx1",
+                "temperature_c": 99.0,  # Reanaliz -> kesinlikle sizmamali
+                "precipitation_mm": 50.0,
+                "wind_kph": 90.0,
+                "is_reanalysis": True,
+                "available_at": cutoff - pd.Timedelta(hours=1),
+                "first_seen_at": cutoff - pd.Timedelta(hours=1),
+                "ingested_at": cutoff - pd.Timedelta(hours=1),
+            },
+        ]
+    )
+    odds = pd.DataFrame(
+        [
+            {
+                "fixture_id": "fx1",
+                "bookmaker": "Pinnacle",
+                "odds_home": 2.0,
+                "odds_draw": 3.5,
+                "odds_away": 4.0,
+                "is_closing_odds": False,
+                "available_at": cutoff - pd.Timedelta(minutes=10),
+                "first_seen_at": cutoff - pd.Timedelta(minutes=10),
+                "ingested_at": cutoff - pd.Timedelta(minutes=10),
+            },
+            {
+                "fixture_id": "fx1",
+                "bookmaker": "Bet365",
+                "odds_home": 1.1,  # Kapanis orani -> sizmamali
+                "odds_draw": 9.0,
+                "odds_away": 15.0,
+                "is_closing_odds": True,
+                "available_at": cutoff - pd.Timedelta(minutes=5),
+                "first_seen_at": cutoff - pd.Timedelta(minutes=5),
+                "ingested_at": cutoff - pd.Timedelta(minutes=5),
+            },
+        ]
+    )
+    empty_tm = pd.DataFrame(
+        columns=["fixture_id", "team_id", "match_finished_at", "event_at", "available_at", "first_seen_at"]
+    )
+    builder = ContextAndMarketFeatureBuilder()
+    live_feat = builder.compute_features(fixtures, empty_tm, context_df=ctx, odds_df=odds, mode="live")
+    hist_feat = builder.compute_features(fixtures, empty_tm, context_df=ctx, odds_df=odds, mode="historical")
+
+    assert live_feat.iloc[0]["temperature_c"] == pytest.approx(11.0)
+    assert live_feat.iloc[0]["mkt_bookmaker_count"] == 1
+    expected_adh = normalize_1x2_odds(2.0, 3.5, 4.0)
+    assert live_feat.iloc[0]["mkt_p_home"] == pytest.approx(expected_adh[2])
+    pd.testing.assert_frame_equal(live_feat, hist_feat)
+
+
+def test_postponement_idempotency_rescoring_and_end_to_end_models() -> None:
+    """Bolum 8 & 9: Erteleme surumlemesi, idempotent yayin, yedek yönlendirici ve modeller."""
+    rng = np.random.default_rng(7)
+    teams = ["T1:a", "T1:b", "T1:c", "T1:d", "T1:e", "T1:f"]
+    rows = []
+    start = pd.Timestamp("2025-08-10T17:00:00Z")
+    for idx in range(60):
+        h, a = rng.choice(teams, size=2, replace=False)
+        ko = start + pd.Timedelta(days=idx * 2)
+        hg = int(rng.poisson(1.5))
+        ag = int(rng.poisson(1.1))
+        res = "H" if hg > ag else ("A" if ag > hg else "D")
+        rows.append(
+            {
+                "Date": ko.strftime("%d/%m/%Y"),
+                "Time": ko.strftime("%H:%M"),
+                "HomeTeam": h.split(":")[1],
+                "AwayTeam": a.split(":")[1],
+                "FTHG": hg,
+                "FTAG": ag,
+                "FTR": res,
+                "HS": 12,
+                "AS": 9,
+                "HST": 5,
+                "AST": 3,
+                "B365H": 2.1,
+                "B365D": 3.3,
+                "B365A": 3.5,
+            }
+        )
+    ing = ingest_football_data_csv(pd.DataFrame(rows), league_code="T1", season="2025/26")
+    fx = ing["fixture_version"].copy()
+    fx["cutoff_at"] = [compute_cutoff(k, "T-45m") for k in fx["kickoff_utc"]]
+
+    elo_f = PointInTimeElo().compute_features(fx, ing["team_match"], mode="historical")
+    form_f = PointInTimeTeamForm().compute_features(fx, ing["team_match"], mode="historical")
+    feat = pd.concat([fx.reset_index(drop=True), elo_f.drop(columns=["fixture_id"]).reset_index(drop=True), form_f.drop(columns=["fixture_id"]).reset_index(drop=True)], axis=1)
+    feat["home_xg_ewm"] = np.where(np.arange(len(feat)) % 3 == 0, np.nan, feat["home_goals_for_ewm"] + 0.1)
+    feat["away_xg_ewm"] = np.where(np.arange(len(feat)) % 3 == 0, np.nan, feat["away_goals_for_ewm"] + 0.1)
+    feat["mkt_p_away"], feat["mkt_p_draw"], feat["mkt_p_home"] = 0.25, 0.27, 0.48
+
+    train, test = feat.iloc[:45], feat.iloc[45:]
+    cf = ClassFrequencyModel().fit(train, train["result_label"])
+    elo_m = EloProbabilityModel().fit(train, train["result_label"])
+    beta = BetaLogisticModel().fit(train, train["result_label"])
+    dc = DixonColesModel().fit(train)
+    rich = RichTabularModel(use_lightgbm=False, n_estimators=20).fit(train, train["result_label"])
+    mkt_m = MarketAdjustedModel().fit(train, train["result_label"])
+
+    for m in (cf, elo_m, beta, dc, rich, mkt_m):
+        p = m.predict_proba_adh(test)
+        assert p.shape == (len(test), 3)
+        assert np.all(p >= 0.0) and np.allclose(p.sum(axis=1), 1.0)
+
+    router = FallbackModelRouter(core_model=dc, rich_model=rich, required_rich_cols=("home_xg_ewm", "away_xg_ewm"))
+    routed = router.predict_routed(test)
+    assert routed["is_fallback_core"].any() and (~routed["is_fallback_core"]).any()
+
+    # Kalibrasyon & iki orneklem + gecis kapisi testi
+    cal = TemperatureCalibrator().fit(dc.predict_proba_adh(test), test["result_label"], horizons=pd.Series(["T-45m"] * len(test)))
+    cal_p = cal.transform(dc.predict_proba_adh(test), horizons=pd.Series(["T-45m"] * len(test)))
+    assert np.allclose(cal_p.sum(axis=1), 1.0)
+
+    boot = block_bootstrap_ci(test, test["result_label"], cf.predict_proba_adh(test), cal_p, block_size_matches=5, n_boot=50)
+    assert "ci_low" in boot and "ci_high" in boot
+    two_s = evaluate_common_and_full(test, ~routed["is_fallback_core"], cf.predict_proba_adh(test), routed[["p_away", "p_draw", "p_home"]].to_numpy())
+    assert "common_sample" in two_s and "full_target_sample" in two_s
+    gate = check_promotion_gate(test, "result_label", cf.predict_proba_adh(test), cal_p, n_boot=50)
+    assert "passed" in gate
+
+    # Canli servis: idempotent yayin, erteleme surumleme ve sonuc duzeltme puanlama
+    live_ko = pd.Timestamp("2026-11-21T17:00:00Z")
+    live_fx = pd.DataFrame(
+        [
+            {
+                "fixture_id": "live-1",
+                "version_id": 1,
+                "league_code": "T1",
+                "season": "2026/27",
+                "home_team_id": "T1:a",
+                "away_team_id": "T1:b",
+                "kickoff_utc": live_ko,
+                "has_exact_kickoff_time": True,
+                "available_at": live_ko - pd.Timedelta(days=3),
+                "first_seen_at": live_ko - pd.Timedelta(days=3),
+                "ingested_at": live_ko - pd.Timedelta(days=3),
+            }
+        ]
+    )
+    live_feat = test.iloc[[0]].copy()
+    live_feat["fixture_id"] = "live-1"
+    svc = LivePredictionService(router=router, calibrator=cal)
+    first = svc.generate_predictions(live_fx, live_feat, horizon="T-45m", as_of=live_ko - pd.Timedelta(minutes=44))
+    retry = svc.generate_predictions(live_fx, live_feat, horizon="T-45m", as_of=live_ko - pd.Timedelta(minutes=43))
+    assert len(first) == 1 and len(retry) == 0  # Yeniden deneme mukerrer uretmez
+
+    # Mac 1 gun ertelenir -> eski tahmin is_superseded=True olur, yeni tahmin acilir
+    postponed = live_fx.copy()
+    postponed["version_id"] = 2
+    postponed["kickoff_utc"] = live_ko + pd.Timedelta(days=1)
+    postponed["available_at"] = live_ko - pd.Timedelta(minutes=30)
+    postponed["first_seen_at"] = live_ko - pd.Timedelta(minutes=30)
+    postponed["ingested_at"] = live_ko - pd.Timedelta(minutes=30)
+    all_fx = pd.concat([live_fx, postponed], ignore_index=True)
+    second = svc.generate_predictions(all_fx, live_feat, horizon="T-45m", as_of=live_ko + pd.Timedelta(days=1) - pd.Timedelta(minutes=44))
+    assert len(second) == 1
+    assert svc.records[0]["is_superseded"] is True and svc.records[1]["is_superseded"] is False
+
+    # Pilot kapsama raporu testi
+    cov_df = build_pilot_coverage_report(
+        expected_fixtures=fx.assign(cutoff_at=fx["cutoff_at"]),
+        provider_records=ing["odds_snapshot"],
+        data_family="odds",
+        horizon="T-45m",
+    )
+    assert not cov_df.empty and "coverage_pct" in cov_df.columns
+
+
+def test_maclar_csv_ingestion_and_closing_odds_separation() -> None:
+    """Sezon kod normalizasyonu, birlesik maclar.csv alimi ve kapanis oranlarinin ayrilmasi."""
+    assert normalize_season_label("0607") == "2006/07"
+    assert normalize_season_label("2425") == "2024/25"
+    assert normalize_season_label("2024-25") == "2024/25"
+
+    maclar = pd.DataFrame(
+        [
+            {
+                "Lig": "T1",
+                "Sezon": "2425",
+                "Date": "18/08/2024",
+                "Time": np.nan,
+                "Referee": "Halil Umut Meler",
+                "HomeTeam": "Galatasaray",
+                "AwayTeam": "Hatayspor",
+                "FTHG": 2,
+                "FTAG": 1,
+                "FTR": "H",
+                "B365H": 1.35,
+                "B365D": 5.0,
+                "B365A": 8.0,
+                "B365CH": 1.30,
+                "B365CD": 5.2,
+                "B365CA": 9.0,
+            }
+        ]
+    )
+    out = ingest_combined_maclar_csv(maclar)
+    fx = out["fixture_version"]
+    odds = out["odds_snapshot"]
+
+    assert fx.iloc[0]["season"] == "2024/25"
+    assert fx.iloc[0]["has_exact_kickoff_time"] == False  # noqa: E712
+    assert fx.iloc[0]["referee_id"] == "Halil Umut Meler"
+    assert (odds["is_closing_odds"] == False).sum() == 1  # noqa: E712
+    assert (odds["is_closing_odds"] == True).sum() == 1  # noqa: E712
