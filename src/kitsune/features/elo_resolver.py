@@ -12,7 +12,7 @@ import duckdb
 import numpy as np
 import pandas as pd
 
-from kitsune.config import FOOTBALLCSV_MIRROR_MAP
+from kitsune.config import FOOTBALLCSV_MIRROR_MAP, LEAGUE_BASE_ELO, SUPPORT_LEAGUES
 from kitsune.data.ingestion import (
     _canonical_team_id,
     convert_footballcsv_mirror_df,
@@ -48,6 +48,88 @@ class EloAndFormResolver:
     cache_dir: Path = Path("data/raw_cache")
     fixtures_df: pd.DataFrame | None = field(default=None)
     team_matches_df: pd.DataFrame | None = field(default=None)
+    _latest_ready_ts: pd.Timestamp | None = field(default=None, init=False, repr=False)
+    _latest_ratings: dict[str, float] = field(default_factory=dict, init=False, repr=False)
+    _latest_dom_league: dict[str, str] = field(default_factory=dict, init=False, repr=False)
+    _latest_last_season: dict[str, str] = field(default_factory=dict, init=False, repr=False)
+    _latest_last_league: dict[str, str] = field(default_factory=dict, init=False, repr=False)
+    _latest_match_counts: dict[str, int] = field(default_factory=dict, init=False, repr=False)
+    _tm_fin_s: pd.Series | None = field(default=None, init=False, repr=False)
+    _tm_av_s: pd.Series | None = field(default=None, init=False, repr=False)
+
+    def precompute_latest_elo_state(self) -> None:
+        """Guncel Elo anlik goruntusunu bir kez hesaplayip O(1) tahmin icin onbellege alir."""
+        _, tm_all = self.ensure_loaded()
+        if tm_all.empty:
+            return
+        fin_s = ensure_utc_series(tm_all["match_finished_at"])
+        av_s = ensure_utc_series(tm_all["available_at"])
+        self._tm_fin_s = fin_s
+        self._tm_av_s = av_s
+
+        home_mask = (tm_all["is_home"] == True) & fin_s.notna() & av_s.notna()  # noqa: E712
+        tm_h = tm_all.loc[home_mask].copy()
+        if tm_h.empty:
+            return
+        ready_s = pd.concat([fin_s.loc[home_mask], av_s.loc[home_mask]], axis=1).max(axis=1)
+        tm_h["_ready_at"] = ready_s
+        tm_h = tm_h.sort_values("_ready_at", kind="mergesort")
+
+        elo = PointInTimeElo()
+        ratings: dict[str, float] = {}
+        last_season: dict[str, str] = {}
+        last_league: dict[str, str] = {}
+        dom_league: dict[str, str] = {}
+        match_counts: dict[str, int] = {}
+
+        def _get(tid: str, lg: str, szn: str) -> float:
+            if tid not in ratings:
+                ratings[tid] = elo.base_rating
+                last_season[tid] = szn
+                last_league[tid] = lg
+                if lg not in SUPPORT_LEAGUES:
+                    dom_league[tid] = lg
+                match_counts[tid] = 0
+                return ratings[tid]
+            if lg not in SUPPORT_LEAGUES:
+                if last_season[tid] != szn:
+                    r = elo.season_carryover * ratings[tid] + (1.0 - elo.season_carryover) * elo.base_rating
+                    prev_lg = dom_league.get(tid, last_league[tid])
+                    if prev_lg in ("E1", "T2", "D2", "SP2", "I2", "F2") and lg in ("E0", "T1", "D1", "SP1", "I1", "F1"):
+                        r += elo.promotion_league_offset
+                    elif prev_lg in ("E0", "T1", "D1", "SP1", "I1", "F1") and lg in ("E1", "T2", "D2", "SP2", "I2", "F2"):
+                        r -= elo.promotion_league_offset
+                    ratings[tid] = r
+                    last_season[tid] = szn
+                last_league[tid] = lg
+                dom_league[tid] = lg
+            return ratings[tid]
+
+        for row in tm_h.to_dict("records"):
+            gf, ga = row.get("goals_for"), row.get("goals_against")
+            if pd.isna(gf) or pd.isna(ga):
+                continue
+            uh, ua = str(row["team_id"]), str(row["opponent_id"])
+            u_lg, u_szn = str(row["league_code"]), str(row["season"])
+            rh = _get(uh, u_lg, u_szn)
+            ra = _get(ua, u_lg, u_szn)
+            exp_h = elo.expected_home_score(rh, ra, is_neutral=False)
+            actual_h = 1.0 if float(gf) > float(ga) else (0.5 if float(gf) == float(ga) else 0.0)
+            k = elo.k_factor * (elo.support_k_factor_mult if u_lg in SUPPORT_LEAGUES else 1.0)
+            gd = abs(float(gf) - float(ga))
+            gd_mult = 1.0 if gd <= 1 else (1.5 if gd == 2 else (1.75 + (gd - 3) * 0.125))
+            delta = k * gd_mult * (actual_h - exp_h)
+            ratings[uh] = rh + delta
+            ratings[ua] = ra - delta
+            match_counts[uh] = match_counts.get(uh, 0) + 1
+            match_counts[ua] = match_counts.get(ua, 0) + 1
+
+        self._latest_ready_ts = pd.Timestamp(tm_h["_ready_at"].max())
+        self._latest_ratings = ratings
+        self._latest_dom_league = dom_league
+        self._latest_last_season = last_season
+        self._latest_last_league = last_league
+        self._latest_match_counts = match_counts
 
     def ensure_loaded(self) -> tuple[pd.DataFrame, pd.DataFrame]:
         if self.fixtures_df is not None and self.team_matches_df is not None:
@@ -195,8 +277,8 @@ class EloAndFormResolver:
 
         # SERT SIZINTI KILIDI: Yalnizca cutoff_at oncesinde bitmis ve yayinlanmis maclar
         if not tm_all.empty:
-            fin_tm = ensure_utc_series(tm_all["match_finished_at"])
-            av_tm = ensure_utc_series(tm_all["available_at"])
+            fin_tm = self._tm_fin_s if self._tm_fin_s is not None and len(self._tm_fin_s) == len(tm_all) else ensure_utc_series(tm_all["match_finished_at"])
+            av_tm = self._tm_av_s if self._tm_av_s is not None and len(self._tm_av_s) == len(tm_all) else ensure_utc_series(tm_all["available_at"])
             tm_hist = tm_all.loc[fin_tm.notna() & av_tm.notna() & (fin_tm <= cutoff_ts) & (av_tm <= cutoff_ts)].copy()
         else:
             tm_hist = pd.DataFrame()
@@ -244,17 +326,53 @@ class EloAndFormResolver:
             ]
         )
 
-        # Elo tüm kronolojik geçmiş üzerinden hesaplanır; Form/H2H son ~3 sezon + hedef takim maclariyla hizlanir
-        elo_feat = PointInTimeElo().compute_features(target_fx, tm_hist, mode="historical")
+        # Kesim >= son bilinen mac ise onbellekteki Elo'dan O(1) hesapla, degilse tam kronolojik oynat
+        if self._latest_ready_ts is not None and cutoff_ts >= self._latest_ready_ts and not fetched_leagues:
+            elo_obj = PointInTimeElo()
+
+            def _snapshot_rating(tid: str) -> tuple[float, str, int]:
+                if tid not in self._latest_ratings:
+                    return elo_obj.base_rating, league_code, 0
+                r_val = self._latest_ratings[tid]
+                lg_dom = self._latest_dom_league.get(tid, self._latest_last_league.get(tid, league_code))
+                if league_code not in SUPPORT_LEAGUES and self._latest_last_season.get(tid) != target_season:
+                    r_val = elo_obj.season_carryover * r_val + (1.0 - elo_obj.season_carryover) * elo_obj.base_rating
+                    if lg_dom in ("E1", "T2", "D2", "SP2", "I2", "F2") and league_code in ("E0", "T1", "D1", "SP1", "I1", "F1"):
+                        r_val += elo_obj.promotion_league_offset
+                    elif lg_dom in ("E0", "T1", "D1", "SP1", "I1", "F1") and league_code in ("E1", "T2", "D2", "SP2", "I2", "F2"):
+                        r_val -= elo_obj.promotion_league_offset
+                    lg_dom = league_code
+                return r_val, lg_dom, self._latest_match_counts.get(tid, 0)
+
+            r_h, h_lg, h_cnt_elo = _snapshot_rating(home_id)
+            r_a, a_lg, a_cnt_elo = _snapshot_rating(away_id)
+            r_h_c = r_h + (LEAGUE_BASE_ELO.get(h_lg, elo_obj.base_rating) - elo_obj.base_rating)
+            r_a_c = r_a + (LEAGUE_BASE_ELO.get(a_lg, elo_obj.base_rating) - elo_obj.base_rating)
+            elo_feat = pd.DataFrame(
+                [
+                    {
+                        "fixture_id": target_fid,
+                        "elo_home": r_h,
+                        "elo_away": r_a,
+                        "elo_diff": (r_h + elo_obj.home_advantage) - r_a,
+                        "elo_expected_home": elo_obj.expected_home_score(r_h, r_a, is_neutral=False),
+                        "elo_cross_diff": (r_h_c + elo_obj.home_advantage) - r_a_c,
+                        "elo_cross_expected_home": elo_obj.expected_home_score(r_h_c, r_a_c, is_neutral=False),
+                        "elo_home_matches": h_cnt_elo,
+                        "elo_away_matches": a_cnt_elo,
+                    }
+                ]
+            )
+        else:
+            elo_feat = PointInTimeElo().compute_features(target_fx, tm_hist, mode="historical")
+
         if not tm_hist.empty:
-            recent_cutoff = cutoff_ts - pd.Timedelta(days=1100)
-            ev_s = ensure_utc_series(tm_hist["event_at"])
-            relevant_lgs = {league_code, home_id.split(":")[0], away_id.split(":")[0]}
             tm_form_slice = tm_hist[
-                (ev_s >= recent_cutoff)
-                | (tm_hist["team_id"].isin([home_id, away_id]))
-                | (tm_hist["league_code"].isin(relevant_lgs))
+                (tm_hist["team_id"].isin([home_id, away_id]))
+                | ((tm_hist["league_code"] == league_code) & (tm_hist["season"].astype(str) == target_season))
             ].copy()
+            if tm_form_slice.empty:
+                tm_form_slice = tm_hist.tail(500).copy()
         else:
             tm_form_slice = tm_hist
 

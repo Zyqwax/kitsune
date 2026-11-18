@@ -721,3 +721,108 @@ def test_uefa_parsers_and_cross_competition_team_id(tmp_path) -> None:
     # Almanca Eszett (ß -> ss) kontrolu
     from kitsune.data.ingestion import _canonical_team_id
     assert _canonical_team_id("D2", "Preußen Münster") == "D1:preussen_munster"
+
+
+def test_openai_compatible_api_and_webui_endpoints(tmp_path) -> None:
+    """OpenAI uyumlu /v1/models, /v1/chat/completions, /v1/predict, /v1/teams, /health ve Web UI HTML testi."""
+    import json
+    import threading
+    import urllib.request
+
+    from kitsune.api.server import KitsuneAPIService, create_http_server
+    from kitsune.models.rich_model import EXPANDED_FEATURE_COLS
+
+    rng = np.random.default_rng(11)
+    teams = ["Galatasaray", "Fenerbahce", "Besiktas", "Trabzonspor"]
+    rows = []
+    start = pd.Timestamp("2025-08-10T18:00:00Z")
+    for idx in range(40):
+        h, a = rng.choice(teams, size=2, replace=False)
+        ko = start + pd.Timedelta(days=idx * 2)
+        hg, ag = int(rng.poisson(1.5)), int(rng.poisson(1.1))
+        rows.append(
+            {
+                "Date": ko.strftime("%d/%m/%Y"), "Time": "18:00",
+                "HomeTeam": h, "AwayTeam": a, "FTHG": hg, "FTAG": ag,
+                "FTR": "H" if hg > ag else ("A" if ag > hg else "D"),
+                "HTHG": min(hg, 1), "HTAG": min(ag, 1),
+                "HS": 12, "AS": 9, "HST": 5, "AST": 3, "HF": 10, "AF": 12, "HY": 2, "AY": 2, "HR": 0, "AR": 0,
+            }
+        )
+    ing = ingest_football_data_csv(pd.DataFrame(rows), league_code="T1", season="2025/26")
+    fx = ing["fixture_version"].copy()
+    tm = ing["team_match"].copy()
+    fx["cutoff_at"] = [compute_cutoff(k, "T-45m") for k in fx["kickoff_utc"]]
+
+    elo_f = PointInTimeElo().compute_features(fx, tm, mode="historical")
+    form_f = PointInTimeTeamForm().compute_features(fx, tm, mode="historical")
+    ctx_f = ContextAndMarketFeatureBuilder().compute_features(fx, tm, mode="historical")
+    ds = pd.concat(
+        [
+            fx.reset_index(drop=True),
+            elo_f.drop(columns=["fixture_id"]).reset_index(drop=True),
+            form_f.drop(columns=["fixture_id"]).reset_index(drop=True),
+            ctx_f.drop(columns=["fixture_id"]).reset_index(drop=True),
+        ],
+        axis=1,
+    )
+
+    elo_m = EloProbabilityModel().fit(ds, ds["result_label"])
+    rich_m = RichTabularModel(feature_cols=EXPANDED_FEATURE_COLS, use_lightgbm=False, n_estimators=10).fit(
+        ds, ds["result_label"]
+    )
+    resolver = EloAndFormResolver(fixtures_df=fx, team_matches_df=tm, cache_dir=tmp_path / "cache")
+    svc = KitsuneAPIService(
+        data_dir=tmp_path, artifacts_dir=tmp_path, resolver=resolver, rich_model=rich_m, elo_model=elo_m
+    )
+    svc.initialize()
+
+    srv = create_http_server(svc, host="127.0.0.1", port=0)
+    port = srv.server_address[1]
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    try:
+        base = f"http://127.0.0.1:{port}"
+        with urllib.request.urlopen(f"{base}/") as r:
+            html = r.read().decode("utf-8")
+            assert r.status == 200 and "Kitsune" in html and "/v1/chat/completions" in html
+
+        with urllib.request.urlopen(f"{base}/health") as r:
+            h_json = json.loads(r.read().decode("utf-8"))
+            assert h_json["status"] == "ok" and h_json["total_matches"] == 40
+
+        with urllib.request.urlopen(f"{base}/v1/models") as r:
+            m_json = json.loads(r.read().decode("utf-8"))
+            assert {m["id"] for m in m_json["data"]} == {"kitsune-rich-v1", "kitsune-elo-v1"}
+
+        with urllib.request.urlopen(f"{base}/v1/teams?league=T1") as r:
+            t_json = json.loads(r.read().decode("utf-8"))
+            assert len(t_json["teams"]) == 4
+
+        req_p = urllib.request.Request(
+            f"{base}/v1/predict",
+            data=json.dumps({"home": "Galatasaray", "away": "Fenerbahce", "league_code": "T1", "allow_fetch": False}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req_p) as r:
+            p_json = json.loads(r.read().decode("utf-8"))
+            rich_out = p_json["models"]["kitsune-rich-v1"]
+            assert abs(rich_out["p_home"] + rich_out["p_draw"] + rich_out["p_away"] - 1.0) < 1e-3
+
+        req_c = urllib.request.Request(
+            f"{base}/v1/chat/completions",
+            data=json.dumps({
+                "model": "kitsune-rich-v1",
+                "messages": [{"role": "user", "content": "Galatasaray vs Fenerbahce 2026-11-24"}],
+            }).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req_c) as r:
+            c_json = json.loads(r.read().decode("utf-8"))
+            assert c_json["object"] == "chat.completion"
+            assert "MS1" in c_json["choices"][0]["message"]["content"]
+    finally:
+        srv.shutdown()
+        srv.server_close()
