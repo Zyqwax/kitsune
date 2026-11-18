@@ -26,12 +26,16 @@ from kitsune.data.ingestion import (
     convert_xgabora_matches_df,
     ingest_combined_maclar_csv,
     normalize_season_label,
+    parse_footballcsv_ucl_zip,
+    parse_openfootball_uefa_zip,
 )
 from kitsune.data.schema import ParquetDuckDBStore
 
 URL_TEMPLATE = "https://www.football-data.co.uk/mmz4281/{sezon}/{lig}.csv"
 MIRROR_URL_TEMPLATE = "https://raw.githubusercontent.com/footballcsv/cache.footballdata/master/{szn_dir}/{fname}"
 XGABORA_MATCHES_URL = "https://raw.githubusercontent.com/xgabora/Club-Football-Match-Data/main/data/Matches.csv"
+OPENFOOTBALL_UCL_ZIP_URL = "https://codeload.github.com/openfootball/champions-league/zip/refs/heads/master"
+FOOTBALLCSV_UCL_ZIP_URL = "https://codeload.github.com/footballcsv/europe-champions-league/zip/refs/heads/master"
 
 RAW_COLUMNS: tuple[str, ...] = (
     "Date",
@@ -238,6 +242,38 @@ def fetch_xgabora_mirror(
     return conv if not conv.empty else None
 
 
+def fetch_uefa_tournaments(
+    start_year: int,
+    end_year: int,
+    cache_dir: Path,
+    refresh: bool = False,
+) -> list[pd.DataFrame]:
+    """openfootball ve footballcsv arsivlerinden UCL, UEL ve UECL maclarini indirip cevirir."""
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    out: list[pd.DataFrame] = []
+    sources = (
+        ("openfootball_ucl.zip", OPENFOOTBALL_UCL_ZIP_URL, parse_openfootball_uefa_zip),
+        ("footballcsv_ucl.zip", FOOTBALLCSV_UCL_ZIP_URL, parse_footballcsv_ucl_zip),
+    )
+    for fname, url, parser_fn in sources:
+        zpath = cache_dir / fname
+        if not zpath.exists() or refresh:
+            print(f"UEFA arsivi indiriliyor: {url}")
+            try:
+                payload = _download_bytes_with_backoff(url, retries=2, base_sleep=0.5)
+                if payload is not None:
+                    zpath.write_bytes(payload)
+            except Exception as exc:
+                print(f"  ATLANDI {fname}: {exc}")
+                continue
+        if zpath.exists():
+            df_u = parser_fn(zpath, start_year=start_year, end_year=end_year)
+            if not df_u.empty:
+                print(f"  + {fname}: {len(df_u)} UEFA maci islendi.")
+                out.append(df_u)
+    return out
+
+
 def fetch_all(
     leagues: Sequence[str],
     start_year: int,
@@ -248,6 +284,7 @@ def fetch_all(
     sleep_sec: float = 0.4,
     use_mirror: bool = True,
     try_primary: bool = False,
+    include_uefa: bool = True,
 ) -> Path:
     """Secili lig/sezonlari indirir, mevcut maclar.csv ile birlestirir ve Parquet/DuckDB tablolarini yazar."""
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -310,6 +347,9 @@ def fetch_all(
             missing_jobs = [
                 (lg, code) for lg, code in missing_jobs if (lg, normalize_season_label(code)) not in xg_pairs
             ]
+
+    if include_uefa:
+        parts.extend(fetch_uefa_tournaments(start_year=start_year, end_year=end_year, cache_dir=cache_dir, refresh=refresh))
 
     if use_mirror and missing_jobs:
         print(f"Ikincil aynadan (footballcsv) {len(missing_jobs)} lig-sezon paralel indiriliyor...")
@@ -381,6 +421,7 @@ def main() -> None:
     parser.add_argument("--refresh", action="store_true", help="Onbellekteki CSV'leri yeniden indir")
     parser.add_argument("--use-mirror", action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument("--try-primary", action=argparse.BooleanOptionalAction, default=False)
+    parser.add_argument("--include-uefa", action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument("--retries", type=int, default=3)
     parser.add_argument("--sleep", type=float, default=0.4)
     args = parser.parse_args()
@@ -402,6 +443,7 @@ def main() -> None:
         sleep_sec=args.sleep,
         use_mirror=args.use_mirror,
         try_primary=args.try_primary,
+        include_uefa=args.include_uefa,
     )
 
 

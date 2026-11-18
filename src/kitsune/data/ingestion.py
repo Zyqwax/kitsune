@@ -4,13 +4,16 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
+import unicodedata
+import zipfile
 from pathlib import Path
 from typing import Any, Literal, Sequence
 
 import numpy as np
 import pandas as pd
 
-from kitsune.config import TARGET_LEAGUES
+from kitsune.config import ALL_LEAGUES, TARGET_LEAGUES
 from kitsune.data.schema import MissingStatus
 from kitsune.data.temporal import ensure_utc_series, ensure_utc_timestamp
 
@@ -91,12 +94,27 @@ _PYRAMID_NAMESPACE: dict[str, str] = {
 
 
 def _canonical_team_id(league_code: str, team_name: str) -> str:
-    slug = "".join(ch.lower() if ch.isalnum() else "_" for ch in str(team_name).strip())
+    raw_name = str(team_name).strip()
+    eff_league = league_code
+    if ":" in raw_name:
+        ns_part, raw_name = raw_name.split(":", 1)
+        eff_league = ns_part.strip()
+        raw_name = raw_name.strip()
+    ascii_name = (
+        raw_name.replace("ß", "ss")
+        .replace("ẞ", "SS")
+        .replace("ø", "o")
+        .replace("Ø", "O")
+        .replace("ł", "l")
+        .replace("Ł", "L")
+    )
+    ascii_name = unicodedata.normalize("NFKD", ascii_name).encode("ascii", "ignore").decode("ascii")
+    slug = "".join(ch.lower() if ch.isalnum() else "_" for ch in ascii_name)
     while "__" in slug:
         slug = slug.replace("__", "_")
     slug = slug.strip("_")
     slug = _TEAM_ALIASES.get(slug, slug)
-    ns = _PYRAMID_NAMESPACE.get(league_code, league_code)
+    ns = _PYRAMID_NAMESPACE.get(eff_league, eff_league)
     return f"{ns}:{slug}"
 
 
@@ -756,3 +774,238 @@ def clean_and_deduplicate_maclar_df(df: pd.DataFrame) -> pd.DataFrame:
     work = work.drop_duplicates(subset=["Lig", "_date_key", "_h_id", "_a_id"], keep="first")
     work = work.drop(columns=["_iso_dt", "_date_key", "_h_id", "_a_id", "_rich_score"]).reset_index(drop=True)
     return work
+
+
+_COUNTRY3_TO_NS: dict[str, str] = {
+    "ENG": "E0",
+    "ESP": "SP1",
+    "GER": "D1",
+    "ITA": "I1",
+    "FRA": "F1",
+    "MCO": "F1",
+    "TUR": "T1",
+    "NED": "N1",
+    "POR": "P1",
+    "BEL": "B1",
+    "SCO": "SC0",
+    "GRE": "G1",
+}
+
+_MONTH_MAP: dict[str, int] = {
+    "Jan": 1, "Feb": 2, "Mar": 3, "Apr": 4, "May": 5, "Jun": 6,
+    "Jul": 7, "Aug": 8, "Sep": 9, "Oct": 10, "Nov": 11, "Dec": 12,
+}
+
+_OPENFB_DATE_RE = re.compile(
+    r"^\s*(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)\s+(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+(\d{1,2})(?:\s+(\d{4}))?\s*$"
+)
+_OPENFB_MATCH_RE = re.compile(
+    r"^\s*(?:(\d{1,2}:\d{2})\s+)?(.+?)\s+v\s+(.+?)\s{2,}(.+?)\s*$"
+)
+
+
+def _split_team_country(raw_team: str) -> tuple[str, str]:
+    s = raw_team.strip()
+    m = re.match(r"^(.+?)\s*\(([A-Z]{3})\)$", s)
+    if m:
+        name = m.group(1).strip()
+        c3 = m.group(2).strip()
+        ns = _COUNTRY3_TO_NS.get(c3, c3)
+        return name, ns
+    return s, "UEFA"
+
+
+def _parse_openfootball_score(score_str: str) -> tuple[int, int, float, float] | None:
+    s = score_str.strip()
+    if "a.e.t." in s:
+        m_parens = re.search(r"\((\d+)-(\d+)(?:\s*,\s*(\d+)-(\d+))?\)", s)
+        if m_parens:
+            ft_h, ft_a = int(m_parens.group(1)), int(m_parens.group(2))
+            ht_h = float(m_parens.group(3)) if m_parens.group(3) is not None else np.nan
+            ht_a = float(m_parens.group(4)) if m_parens.group(4) is not None else np.nan
+            return ft_h, ft_a, ht_h, ht_a
+        m_aet = re.search(r"(\d+)-(\d+)\s+a\.e\.t\.", s)
+        if m_aet:
+            return int(m_aet.group(1)), int(m_aet.group(2)), np.nan, np.nan
+        return None
+    m_norm = re.match(r"^(\d+)-(\d+)(?:\s+\((\d+)-(\d+)\))?", s)
+    if not m_norm:
+        return None
+    ft_h, ft_a = int(m_norm.group(1)), int(m_norm.group(2))
+    ht_h = float(m_norm.group(3)) if m_norm.group(3) is not None else np.nan
+    ht_a = float(m_norm.group(4)) if m_norm.group(4) is not None else np.nan
+    return ft_h, ft_a, ht_h, ht_a
+
+
+def parse_openfootball_uefa_zip(
+    zip_path: str | Path,
+    start_year: int = 2000,
+    end_year: int = 2026,
+) -> pd.DataFrame:
+    """openfootball/champions-league zip arsivinden UCL, UEL ve UECL maclarini cikarir."""
+    rows: list[dict[str, Any]] = []
+    with zipfile.ZipFile(zip_path) as zf:
+        for name in sorted(zf.namelist()):
+            if not name.endswith(".txt"):
+                continue
+            parts = name.split("/")
+            if len(parts) < 3:
+                continue
+            szn_dir, fname = parts[-2], parts[-1]
+            if not re.match(r"^\d{4}-\d{2}$", szn_dir):
+                continue
+            szn_start_yr = int(szn_dir[:4])
+            if szn_start_yr < start_year or szn_start_yr > end_year:
+                continue
+            if fname in ("cl.txt", "clq.txt"):
+                comp = "UCL"
+            elif fname in ("el.txt", "elq.txt"):
+                comp = "UEL"
+            elif fname in ("conf.txt", "confq.txt"):
+                comp = "UECL"
+            else:
+                continue
+
+            szn_label = normalize_season_label(szn_dir)
+            szn_code = f"{szn_start_yr % 100:02d}{(szn_start_yr + 1) % 100:02d}"
+            text = zf.read(name).decode("utf-8", errors="replace")
+            cur_date: str | None = None
+            cur_time: str | None = None
+
+            for raw_line in text.splitlines():
+                line = raw_line.rstrip()
+                if not line.strip() or line.lstrip().startswith(("#", "=", "▪")):
+                    continue
+                m_dt = _OPENFB_DATE_RE.match(line)
+                if m_dt:
+                    mon = _MONTH_MAP[m_dt.group(1)]
+                    day = int(m_dt.group(2))
+                    if m_dt.group(3):
+                        yr = int(m_dt.group(3))
+                    elif szn_start_yr == 2019 and mon == 8:
+                        yr = 2020  # COVID 2019/20 Agustos 2020 final turnuvasi
+                    else:
+                        yr = szn_start_yr if mon >= 7 else szn_start_yr + 1
+                    cur_date = f"{day:02d}/{mon:02d}/{yr:04d}"
+                    cur_time = None
+                    continue
+
+                if cur_date is None:
+                    continue
+                m_match = _OPENFB_MATCH_RE.match(line)
+                if not m_match:
+                    continue
+                if m_match.group(1):
+                    cur_time = m_match.group(1)
+                parsed_score = _parse_openfootball_score(m_match.group(4))
+                if parsed_score is None:
+                    continue
+                ft_h, ft_a, ht_h, ht_a = parsed_score
+                h_name, h_ns = _split_team_country(m_match.group(2))
+                a_name, a_ns = _split_team_country(m_match.group(3))
+                rows.append(
+                    {
+                        "Date": cur_date,
+                        "Time": cur_time,
+                        "HomeTeam": f"{h_ns}:{h_name}",
+                        "AwayTeam": f"{a_ns}:{a_name}",
+                        "FTHG": ft_h,
+                        "FTAG": ft_a,
+                        "FTR": "H" if ft_h > ft_a else ("A" if ft_a > ft_h else "D"),
+                        "HTHG": ht_h,
+                        "HTAG": ht_a,
+                        "Lig": comp,
+                        "LigAdi": ALL_LEAGUES.get(comp, comp),
+                        "Sezon": szn_label,
+                        "SezonKodu": szn_code,
+                    }
+                )
+    if not rows:
+        return pd.DataFrame(columns=list(MACLAR_COLUMNS))
+    return pd.DataFrame(rows).reindex(columns=list(MACLAR_COLUMNS))
+
+
+def _parse_fcsv_uefa_team(raw_team: str) -> str:
+    s = str(raw_team).strip()
+    m = re.match(r"^(.+?)\s*›\s*([A-Z]{3})\b", s)
+    if m:
+        name = m.group(1).strip()
+        c3 = m.group(2).strip()
+        ns = _COUNTRY3_TO_NS.get(c3, c3)
+        return f"{ns}:{name}"
+    return f"UEFA:{s}"
+
+
+def parse_footballcsv_ucl_zip(
+    zip_path: str | Path,
+    start_year: int = 2000,
+    end_year: int = 2026,
+) -> pd.DataFrame:
+    """footballcsv/europe-champions-league zip arsivinden erken UCL sezonlarini (2000/01+) cikarir."""
+    rows: list[dict[str, Any]] = []
+    with zipfile.ZipFile(zip_path) as zf:
+        for name in sorted(zf.namelist()):
+            if not name.endswith(".csv"):
+                continue
+            parts = name.split("/")
+            if len(parts) < 3:
+                continue
+            szn_dir = parts[-2]
+            if not re.match(r"^\d{4}-\d{2}$", szn_dir):
+                continue
+            szn_start_yr = int(szn_dir[:4])
+            if szn_start_yr < start_year or szn_start_yr > end_year:
+                continue
+            szn_label = normalize_season_label(szn_dir)
+            szn_code = f"{szn_start_yr % 100:02d}{(szn_start_yr + 1) % 100:02d}"
+            raw_df = pd.read_csv(zf.open(name))
+            if raw_df.empty or not {"Date", "Team 1", "FT", "Team 2"}.issubset(raw_df.columns):
+                continue
+            clean_d = (
+                raw_df["Date"]
+                .astype(str)
+                .str.replace(r"^\([A-Za-z]+\)\s*", "", regex=True)
+                .str.replace(r"\s*\(W\d+\)$", "", regex=True)
+                .str.strip()
+            )
+            dt = pd.to_datetime(clean_d, errors="coerce")
+            ft_scores = raw_df["FT"].astype(str).str.strip().str.extract(r"^(\d+)-(\d+)$")
+            valid = dt.notna() & ft_scores[0].notna() & ft_scores[1].notna()
+            if not valid.any():
+                continue
+            sub = raw_df.loc[valid].copy()
+            fthg = ft_scores.loc[valid, 0].astype(int).to_numpy()
+            ftag = ft_scores.loc[valid, 1].astype(int).to_numpy()
+
+            hthg = np.full(len(sub), np.nan, dtype=float)
+            htag = np.full(len(sub), np.nan, dtype=float)
+            if "HT" in sub.columns:
+                ht_scores = sub["HT"].astype(str).str.strip().str.extract(r"^(\d+)-(\d+)$")
+                ht_valid = ht_scores[0].notna() & ht_scores[1].notna()
+                if ht_valid.any():
+                    hthg[ht_valid.to_numpy()] = ht_scores.loc[ht_valid, 0].astype(float).to_numpy()
+                    htag[ht_valid.to_numpy()] = ht_scores.loc[ht_valid, 1].astype(float).to_numpy()
+
+            dates_fmt = dt.loc[valid].dt.strftime("%d/%m/%Y").to_numpy()
+            homes = [_parse_fcsv_uefa_team(v) for v in sub["Team 1"].tolist()]
+            aways = [_parse_fcsv_uefa_team(v) for v in sub["Team 2"].tolist()]
+            for d_s, h_s, a_s, hg, ag, hhg, hag in zip(dates_fmt, homes, aways, fthg, ftag, hthg, htag):
+                rows.append(
+                    {
+                        "Date": d_s,
+                        "HomeTeam": h_s,
+                        "AwayTeam": a_s,
+                        "FTHG": int(hg),
+                        "FTAG": int(ag),
+                        "FTR": "H" if hg > ag else ("A" if ag > hg else "D"),
+                        "HTHG": hhg,
+                        "HTAG": hag,
+                        "Lig": "UCL",
+                        "LigAdi": ALL_LEAGUES.get("UCL", "UEFA Champions League"),
+                        "Sezon": szn_label,
+                        "SezonKodu": szn_code,
+                    }
+                )
+    if not rows:
+        return pd.DataFrame(columns=list(MACLAR_COLUMNS))
+    return pd.DataFrame(rows).reindex(columns=list(MACLAR_COLUMNS))

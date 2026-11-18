@@ -15,6 +15,8 @@ from kitsune.data.ingestion import (
     ingest_combined_maclar_csv,
     ingest_football_data_csv,
     normalize_season_label,
+    parse_footballcsv_ucl_zip,
+    parse_openfootball_uefa_zip,
 )
 from kitsune.data.schema import LineupStatus, validate_no_overlapping_membership
 from kitsune.data.temporal import compute_cutoff, filter_available_as_of
@@ -665,3 +667,57 @@ def test_convert_xgabora_matches_df_and_rich_dedup() -> None:
     deduped = clean_and_deduplicate_maclar_df(pd.concat([conv[conv["Lig"] == "D1"], orig], ignore_index=True))
     assert len(deduped) == 1
     assert deduped.iloc[0]["Referee"] == "Felix Brych" and deduped.iloc[0]["B365CH"] == 2.25
+
+
+def test_uefa_parsers_and_cross_competition_team_id(tmp_path) -> None:
+    """openfootball/footballcsv UEFA ayristiricilari, a.e.t. 90dk skoru ve yerel team_id eslesmesi."""
+    import zipfile
+
+    of_zip = tmp_path / "openfootball.zip"
+    cl_txt = (
+        "= UEFA Champions League 2023/24\n\n"
+        "  Tue Sep 19 2023\n"
+        "    21:00  Real Madrid CF (ESP)   v FC Bayern München (GER)    2-1 (0-0)\n"
+        "  Wed Apr 17 2024\n"
+        "    21:00  Manchester City FC (ENG) v Real Madrid CF (ESP)    3-4 pen. 1-1 a.e.t. (1-1, 0-1)\n"
+    )
+    conf_txt = (
+        "= UEFA Conference League 2023/24\n\n"
+        "  Thu Oct 5 2023\n"
+        "    18:45  ŠK Slovan Bratislava (SVK) v FK Bodø/Glimt (NOR)   1-2 (0-1)\n"
+    )
+    with zipfile.ZipFile(of_zip, "w") as zf:
+        zf.writestr("champions-league-master/2023-24/cl.txt", cl_txt)
+        zf.writestr("champions-league-master/2023-24/conf.txt", conf_txt)
+
+    df_of = parse_openfootball_uefa_zip(of_zip, start_year=2023, end_year=2024)
+    assert len(df_of) == 3
+    aet_row = df_of[df_of["Date"] == "17/04/2024"].iloc[0]
+    assert aet_row["FTHG"] == 1 and aet_row["FTAG"] == 1 and aet_row["FTR"] == "D"
+    assert aet_row["HTHG"] == 0.0 and aet_row["HTAG"] == 1.0
+
+    fcsv_zip = tmp_path / "fcsv.zip"
+    champs_csv = (
+        "Stage,Round,Group,Date,Team 1,FT,HT,Team 2,∑FT,ET,P,Comments\n"
+        "Group,MD1,A,(Tue) 18 Sep 2007 (W38),FC Porto › POR (1),1-1,1-1,Liverpool FC › ENG (1),,,,\n"
+    )
+    with zipfile.ZipFile(fcsv_zip, "w") as zf:
+        zf.writestr("europe-champions-league-master/2007-08/champs.csv", champs_csv)
+
+    df_fc = parse_footballcsv_ucl_zip(fcsv_zip, start_year=2000, end_year=2015)
+    assert len(df_fc) == 1 and df_fc.iloc[0]["Lig"] == "UCL" and df_fc.iloc[0]["Sezon"] == "2007/08"
+
+    # Kanonik team_id eslesmesi: ayni ulke/takim farkli lig ve UEFA'da tek ID uretmeli
+    ing = ingest_combined_maclar_csv(pd.concat([df_of, df_fc], ignore_index=True))
+    fids = set(ing["fixture_version"]["home_team_id"]) | set(ing["fixture_version"]["away_team_id"])
+    assert "SP1:real_madrid" in fids
+    assert "D1:bayern_munich" in fids
+    assert "E0:man_city" in fids
+    assert "SVK:slovan_bratislava" in fids
+    assert "NOR:bodo_glimt" in fids
+    assert "P1:porto" in fids
+    assert "E0:liverpool" in fids
+
+    # Almanca Eszett (ß -> ss) kontrolu
+    from kitsune.data.ingestion import _canonical_team_id
+    assert _canonical_team_id("D2", "Preußen Münster") == "D1:preussen_munster"

@@ -49,6 +49,9 @@ LEAGUE_BASE_ELO: dict[str, float] = {
     "N1": 1490.0,
     "P1": 1490.0,
     "UEFA": 1540.0,
+    "UCL": 1560.0,
+    "UEL": 1500.0,
+    "UECL": 1440.0,
     "T1": 1460.0,
     "B1": 1460.0,
     "SC0": 1430.0,
@@ -95,6 +98,9 @@ SUPPORT_LEAGUES: dict[str, str] = {
     "T2": "TFF 1. Lig",
     "CUP": "National Cups",
     "UEFA": "UEFA Club Competitions",
+    "UCL": "UEFA Champions League",
+    "UEL": "UEFA Europa League",
+    "UECL": "UEFA Conference League",
     "INTL": "International Fixtures",
 }
 
