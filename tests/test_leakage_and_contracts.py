@@ -11,6 +11,7 @@ from kitsune.data.ingestion import (
     build_pilot_coverage_report,
     clean_and_deduplicate_maclar_df,
     convert_footballcsv_mirror_df,
+    convert_xgabora_matches_df,
     ingest_combined_maclar_csv,
     ingest_football_data_csv,
     normalize_season_label,
@@ -623,3 +624,44 @@ def test_expanded_features_and_elo_resolver_no_leakage() -> None:
         "T1:galatasaray", "N1:psv", kickoff_utc="2024-10-01T18:00:00Z", league_code="UEFA", allow_fetch=False
     )
     assert (feat_uefa.iloc[0]["elo_cross_diff"] - feat_uefa.iloc[0]["elo_diff"]) == pytest.approx(-30.0)
+
+
+def test_convert_xgabora_matches_df_and_rich_dedup() -> None:
+    """xgabora Matches.csv donusturme, Temmuz 2020 COVID sezon duzeltmesi ve hakem/kapanis onceligi."""
+    xg_raw = pd.DataFrame(
+        [
+            {
+                "Division": "N1", "MatchDate": "2025-10-18", "MatchTime": "20:00:00",
+                "HomeTeam": "PSV", "AwayTeam": "Ajax", "FTHome": 3.0, "FTAway": 1.0,
+                "HTHome": 1.0, "HTAway": 0.0, "HomeShots": 16.0, "AwayShots": 8.0,
+                "HomeTarget": 7.0, "AwayTarget": 3.0, "HomeYellow": 1.0, "AwayYellow": 3.0,
+                "OddHome": 1.65, "OddDraw": 4.2, "OddAway": 4.8,
+            },
+            {
+                "Division": "D1", "MatchDate": "2020-07-05", "MatchTime": "15:30:00",
+                "HomeTeam": "MGladbach", "AwayTeam": "Leverkusen", "FTHome": 1.0, "FTAway": 2.0,
+                "HomeShots": 11.0, "OddHome": 2.3, "OddDraw": 3.5, "OddAway": 2.9,
+            },
+        ]
+    )
+    conv = convert_xgabora_matches_df(xg_raw, leagues=["N1", "D1"], start_year=2000, end_year=2026)
+    assert len(conv) == 2
+    n1_row = conv[conv["Lig"] == "N1"].iloc[0]
+    assert n1_row["Sezon"] == "2025/26" and n1_row["Time"] == "20:00" and n1_row["B365H"] == 1.65
+    d1_row = conv[conv["Lig"] == "D1"].iloc[0]
+    assert d1_row["Sezon"] == "2019/20"  # COVID Temmuz 2020 -> 2019/20
+
+    # Orijinal maclar.csv satiri (Referee + B365CH iceren) ayni macin xgabora kopyasina ustun gelmeli
+    orig = pd.DataFrame(
+        [
+            {
+                "Date": "05/07/2020", "Time": "15:30", "Referee": "Felix Brych",
+                "HomeTeam": "M'gladbach", "AwayTeam": "Leverkusen", "FTHG": 1, "FTAG": 2, "FTR": "A",
+                "HS": 11, "B365H": 2.3, "B365D": 3.5, "B365A": 2.9, "B365CH": 2.25, "B365CD": 3.6, "B365CA": 3.0,
+                "Lig": "D1", "Sezon": "2019/20",
+            }
+        ]
+    )
+    deduped = clean_and_deduplicate_maclar_df(pd.concat([conv[conv["Lig"] == "D1"], orig], ignore_index=True))
+    assert len(deduped) == 1
+    assert deduped.iloc[0]["Referee"] == "Felix Brych" and deduped.iloc[0]["B365CH"] == 2.25

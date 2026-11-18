@@ -23,6 +23,7 @@ from kitsune.data.ingestion import (
     archive_raw_payload,
     clean_and_deduplicate_maclar_df,
     convert_footballcsv_mirror_df,
+    convert_xgabora_matches_df,
     ingest_combined_maclar_csv,
     normalize_season_label,
 )
@@ -30,6 +31,7 @@ from kitsune.data.schema import ParquetDuckDBStore
 
 URL_TEMPLATE = "https://www.football-data.co.uk/mmz4281/{sezon}/{lig}.csv"
 MIRROR_URL_TEMPLATE = "https://raw.githubusercontent.com/footballcsv/cache.footballdata/master/{szn_dir}/{fname}"
+XGABORA_MATCHES_URL = "https://raw.githubusercontent.com/xgabora/Club-Football-Match-Data/main/data/Matches.csv"
 
 RAW_COLUMNS: tuple[str, ...] = (
     "Date",
@@ -209,6 +211,33 @@ def fetch_mirror_season(
     return converted if not converted.empty else None
 
 
+def fetch_xgabora_mirror(
+    leagues: Sequence[str],
+    start_year: int,
+    end_year: int,
+    cache_dir: Path,
+    refresh: bool = False,
+) -> pd.DataFrame | None:
+    """xgabora/Club-Football-Match-Data (Matches.csv) tam istatistikli ve oranli yedek aynasini indirir."""
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    cache_file = cache_dir / "xgabora_Matches.csv"
+    if not cache_file.exists() or refresh:
+        print(f"Tam istatistikli yedek ayna indiriliyor: {XGABORA_MATCHES_URL}")
+        try:
+            payload = _download_bytes_with_backoff(XGABORA_MATCHES_URL, retries=2, base_sleep=0.5)
+        except Exception as exc:
+            print(f"  ATLANDI xgabora Matches.csv: {exc}")
+            return None
+        if payload is None:
+            return None
+        cache_file.write_bytes(payload)
+
+    raw_df = pd.read_csv(cache_file, low_memory=False)
+    conv = convert_xgabora_matches_df(raw_df, leagues=leagues, start_year=start_year, end_year=end_year)
+    print(f"xgabora Matches.csv donusturuldu: {len(conv)} satir ({len(leagues)} lig).")
+    return conv if not conv.empty else None
+
+
 def fetch_all(
     leagues: Sequence[str],
     start_year: int,
@@ -267,8 +296,23 @@ def fetch_all(
                 still_missing.append((lg, code))
         missing_jobs = still_missing
 
+    if use_mirror:
+        xg_df = fetch_xgabora_mirror(
+            leagues=leagues,
+            start_year=start_year,
+            end_year=end_year,
+            cache_dir=cache_dir,
+            refresh=refresh,
+        )
+        if xg_df is not None and not xg_df.empty:
+            parts.append(xg_df)
+            xg_pairs = set(zip(xg_df["Lig"].astype(str), xg_df["Sezon"].astype(str)))
+            missing_jobs = [
+                (lg, code) for lg, code in missing_jobs if (lg, normalize_season_label(code)) not in xg_pairs
+            ]
+
     if use_mirror and missing_jobs:
-        print(f"Yedek aynadan (footballcsv) {len(missing_jobs)} lig-sezon paralel indiriliyor...")
+        print(f"Ikincil aynadan (footballcsv) {len(missing_jobs)} lig-sezon paralel indiriliyor...")
         with ThreadPoolExecutor(max_workers=12) as pool:
             futs = {
                 pool.submit(

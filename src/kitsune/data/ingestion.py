@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, Sequence
 
 import numpy as np
 import pandas as pd
@@ -599,6 +599,106 @@ def convert_footballcsv_mirror_df(
     return out.reindex(columns=list(MACLAR_COLUMNS))
 
 
+def convert_xgabora_matches_df(
+    raw_df: pd.DataFrame,
+    leagues: Sequence[str] | None = None,
+    start_year: int = 2000,
+    end_year: int = 2026,
+) -> pd.DataFrame:
+    """xgabora/Club-Football-Match-Data (Matches.csv) tablosunu maclar.csv semasina cevirir."""
+    req_cols = {"Division", "MatchDate", "HomeTeam", "AwayTeam", "FTHome", "FTAway"}
+    if raw_df.empty or not req_cols.issubset(raw_df.columns):
+        return pd.DataFrame(columns=list(MACLAR_COLUMNS))
+
+    target_set = set(leagues) if leagues is not None else set(TARGET_LEAGUES.keys())
+    div_s = raw_df["Division"].astype(str).str.strip()
+    dt = pd.to_datetime(raw_df["MatchDate"], format="%Y-%m-%d", errors="coerce")
+    fthg = pd.to_numeric(raw_df["FTHome"], errors="coerce")
+    ftag = pd.to_numeric(raw_df["FTAway"], errors="coerce")
+
+    start_yr = np.where(dt.dt.month >= 7, dt.dt.year, dt.dt.year - 1)
+    # COVID-19 2019/20 sezonu Temmuz 2020 maclari 2019/20 sezonuna aittir
+    covid_july = (dt.dt.year == 2020) & (dt.dt.month == 7)
+    start_yr = np.where(covid_july, 2019, start_yr)
+    valid = (
+        div_s.isin(target_set)
+        & dt.notna()
+        & fthg.notna()
+        & ftag.notna()
+        & (start_yr >= start_year)
+        & (start_yr <= end_year)
+    )
+    if not valid.any():
+        return pd.DataFrame(columns=list(MACLAR_COLUMNS))
+
+    sub = raw_df.loc[valid].copy()
+    dt_v = dt.loc[valid]
+    yr_v = start_yr[valid.to_numpy()]
+    sezon_codes = [f"{int(y) % 100:02d}{(int(y) + 1) % 100:02d}" for y in yr_v]
+    sezon_labels = [normalize_season_label(c) for c in sezon_codes]
+
+    fthg_v = fthg.loc[valid].astype(int)
+    ftag_v = ftag.loc[valid].astype(int)
+    ftr_v = np.where(fthg_v > ftag_v, "H", np.where(ftag_v > fthg_v, "A", "D"))
+
+    if "MatchTime" in sub.columns:
+        t_raw = sub["MatchTime"].astype("string").fillna("").str.strip()
+        t_ext = t_raw.str.extract(r"^(\d{1,2}:\d{2})")[0]
+        time_vals = t_ext.to_numpy()
+    else:
+        time_vals = np.full(len(sub), np.nan, dtype=object)
+
+    def _num(col: str) -> np.ndarray:
+        if col not in sub.columns:
+            return np.full(len(sub), np.nan, dtype=float)
+        return pd.to_numeric(sub[col], errors="coerce").to_numpy(dtype=float)
+
+    odd_h = _num("OddHome")
+    odd_d = _num("OddDraw")
+    odd_a = _num("OddAway")
+    lig_v = div_s.loc[valid].to_numpy()
+
+    out = pd.DataFrame(
+        {
+            "Date": dt_v.dt.strftime("%d/%m/%Y").to_numpy(),
+            "Time": time_vals,
+            "HomeTeam": sub["HomeTeam"].astype(str).str.strip().to_numpy(),
+            "AwayTeam": sub["AwayTeam"].astype(str).str.strip().to_numpy(),
+            "FTHG": fthg_v.to_numpy(),
+            "FTAG": ftag_v.to_numpy(),
+            "FTR": ftr_v,
+            "HTHG": _num("HTHome"),
+            "HTAG": _num("HTAway"),
+            "HS": _num("HomeShots"),
+            "AS": _num("AwayShots"),
+            "HST": _num("HomeTarget"),
+            "AST": _num("AwayTarget"),
+            "HC": _num("HomeCorners"),
+            "AC": _num("AwayCorners"),
+            "HF": _num("HomeFouls"),
+            "AF": _num("AwayFouls"),
+            "HY": _num("HomeYellow"),
+            "AY": _num("AwayYellow"),
+            "HR": _num("HomeRed"),
+            "AR": _num("AwayRed"),
+            "B365H": odd_h,
+            "B365D": odd_d,
+            "B365A": odd_a,
+            "AvgH": odd_h,
+            "AvgD": odd_d,
+            "AvgA": odd_a,
+            "MaxH": _num("MaxHome"),
+            "MaxD": _num("MaxDraw"),
+            "MaxA": _num("MaxAway"),
+            "Lig": lig_v,
+            "LigAdi": [TARGET_LEAGUES.get(str(lg), str(lg)) for lg in lig_v],
+            "Sezon": sezon_labels,
+            "SezonKodu": sezon_codes,
+        }
+    )
+    return out.reindex(columns=list(MACLAR_COLUMNS))
+
+
 def clean_and_deduplicate_maclar_df(df: pd.DataFrame) -> pd.DataFrame:
     """Negatif gol/sut, tutarsiz sut (HST > HS), <= 1.0 oran ve kopya maclari temizler."""
     if df.empty:
@@ -633,13 +733,18 @@ def clean_and_deduplicate_maclar_df(df: pd.DataFrame) -> pd.DataFrame:
     dt = pd.to_datetime(work["Date"].astype(str).str.strip(), dayfirst=True, format="mixed", errors="coerce")
     work = work.loc[dt.notna()].copy()
     work["_iso_dt"] = dt.loc[dt.notna()]
+    covid_july = (work["_iso_dt"].dt.year == 2020) & (work["_iso_dt"].dt.month == 7)
+    work.loc[covid_july, "Sezon"] = "2019/20"
+    work.loc[covid_july, "SezonKodu"] = "1920"
     work["_date_key"] = work["_iso_dt"].dt.strftime("%Y%m%d")
     work["_h_id"] = [_canonical_team_id(lg, hm) for lg, hm in zip(work["Lig"], work["HomeTeam"])]
     work["_a_id"] = [_canonical_team_id(lg, aw) for lg, aw in zip(work["Lig"], work["AwayTeam"])]
-    # Tam istatistikli ve oranli satirlara her zaman oncelik ver
+    # Tam istatistikli, hakemli ve kapanis oranli satirlara her zaman oncelik ver
     work["_rich_score"] = (
         work["HS"].notna().astype(int) * 4
-        + work["B365H"].notna().astype(int) * 2
+        + work["B365H"].notna().astype(int) * 3
+        + work["B365CH"].notna().astype(int) * 2
+        + work["Referee"].notna().astype(int) * 2
         + work["Time"].notna().astype(int)
         + work["HTHG"].notna().astype(int)
     )
@@ -648,6 +753,6 @@ def clean_and_deduplicate_maclar_df(df: pd.DataFrame) -> pd.DataFrame:
         ascending=[True, True, True, True, False],
         kind="mergesort",
     )
-    work = work.drop_duplicates(subset=["Lig", "Sezon", "_date_key", "_h_id", "_a_id"], keep="first")
+    work = work.drop_duplicates(subset=["Lig", "_date_key", "_h_id", "_a_id"], keep="first")
     work = work.drop(columns=["_iso_dt", "_date_key", "_h_id", "_a_id", "_rich_score"]).reset_index(drop=True)
     return work
