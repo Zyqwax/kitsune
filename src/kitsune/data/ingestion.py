@@ -10,8 +10,14 @@ from typing import Any, Literal
 import numpy as np
 import pandas as pd
 
+from kitsune.config import TARGET_LEAGUES
 from kitsune.data.schema import MissingStatus
 from kitsune.data.temporal import ensure_utc_series, ensure_utc_timestamp
+
+_ALIASES_PATH = Path(__file__).with_name("team_aliases.json")
+_TEAM_ALIASES: dict[str, str] = (
+    json.loads(_ALIASES_PATH.read_text(encoding="utf-8")) if _ALIASES_PATH.exists() else {}
+)
 
 
 def compute_sha256(payload: bytes) -> str:
@@ -36,7 +42,7 @@ def archive_raw_payload(
     deduplicated = target.exists()
     if not deduplicated:
         target.write_bytes(payload)
-    ts = ensure_utc_timestamp(pd.Timestamp.utcnow()) if ingested_at is None else ensure_utc_timestamp(ingested_at)
+    ts = ensure_utc_timestamp(pd.Timestamp.now("UTC")) if ingested_at is None else ensure_utc_timestamp(ingested_at)
     return {
         "ingestion_id": f"{source}:{digest[:12]}",
         "source": source,
@@ -76,6 +82,11 @@ _PYRAMID_NAMESPACE: dict[str, str] = {
     "F2": "F1",
     "T1": "T1",
     "T2": "T1",
+    "N1": "N1",
+    "P1": "P1",
+    "B1": "B1",
+    "SC0": "SC0",
+    "G1": "G1",
 }
 
 
@@ -83,15 +94,17 @@ def _canonical_team_id(league_code: str, team_name: str) -> str:
     slug = "".join(ch.lower() if ch.isalnum() else "_" for ch in str(team_name).strip())
     while "__" in slug:
         slug = slug.replace("__", "_")
+    slug = slug.strip("_")
+    slug = _TEAM_ALIASES.get(slug, slug)
     ns = _PYRAMID_NAMESPACE.get(league_code, league_code)
-    return f"{ns}:{slug.strip('_')}"
+    return f"{ns}:{slug}"
 
 
 def _parse_football_data_kickoff(df: pd.DataFrame) -> tuple[pd.Series, pd.Series]:
     has_time = pd.Series(False, index=df.index)
     dates = df["Date"].astype(str).str.strip()
     if "Time" in df.columns:
-        times = df["Time"].fillna("").astype(str).str.strip()
+        times = df["Time"].astype("string").fillna("").str.strip()
         has_time = times.str.match(r"^\d{1,2}:\d{2}$")
         combined = pd.Series(np.where(has_time, dates + " " + times, dates + " 00:00"), index=df.index)
     else:
@@ -108,16 +121,27 @@ def _parse_football_data_kickoff(df: pd.DataFrame) -> tuple[pd.Series, pd.Series
     return parsed, has_time
 
 
-def _first_valid_float(row: pd.Series, candidates: tuple[str, ...]) -> float:
+def _first_valid_float(row: dict[str, Any] | pd.Series, candidates: tuple[str, ...]) -> float:
     for col in candidates:
-        if col in row.index and pd.notna(row[col]):
+        val_raw = row.get(col)
+        if val_raw is not None and pd.notna(val_raw):
             try:
-                val = float(row[col])
+                val = float(val_raw)
                 if np.isfinite(val) and val > 1.0:
                     return val
             except (TypeError, ValueError):
                 continue
     return float("nan")
+
+
+def _safe_nonneg_float(val_raw: Any) -> float:
+    if val_raw is None or pd.isna(val_raw):
+        return float("nan")
+    try:
+        val = float(val_raw)
+        return val if np.isfinite(val) and val >= 0.0 else float("nan")
+    except (TypeError, ValueError):
+        return float("nan")
 
 
 def ingest_football_data_csv(
@@ -136,39 +160,45 @@ def ingest_football_data_csv(
     (B365CH/PSCH/AvgCH) is_closing_odds=True olarak ayri kaydedilir.
     """
     if isinstance(source_df_or_path, (str, Path)):
-        raw = pd.read_csv(source_df_or_path)
+        raw = pd.read_csv(source_df_or_path, low_memory=False)
     else:
         raw = source_df_or_path.copy()
 
     season_norm = normalize_season_label(season)
     raw = raw.dropna(subset=["Date", "HomeTeam", "AwayTeam"]).reset_index(drop=True)
     kickoffs, has_exact_time = _parse_football_data_kickoff(raw)
-    now_utc = ensure_utc_timestamp(pd.Timestamp.utcnow())
+    now_utc = ensure_utc_timestamp(pd.Timestamp.now("UTC"))
     delay_td = pd.Timedelta(hours=publish_delay_hours)
+    sched_delta = pd.Timedelta(days=14)
+    day_delta = pd.Timedelta(hours=24)
+    match_delta = pd.Timedelta(minutes=115)
 
     fixture_rows: list[dict[str, Any]] = []
     team_rows: list[dict[str, Any]] = []
     odds_rows: list[dict[str, Any]] = []
 
-    for idx, row in raw.iterrows():
-        ko = kickoffs.iloc[idx]
+    records = raw.to_dict("records")
+    for ko, exact_raw, row in zip(kickoffs.tolist(), has_exact_time.tolist(), records):
         if pd.isna(ko):
             continue
-        exact_t = bool(has_exact_time.iloc[idx])
+        exact_t = bool(exact_raw)
         home_id = _canonical_team_id(league_code, row["HomeTeam"])
         away_id = _canonical_team_id(league_code, row["AwayTeam"])
         date_key = ko.strftime("%Y%m%d")
         fixture_id = f"{league_code}_{season_norm}_{date_key}_{home_id.split(':')[1]}_{away_id.split(':')[1]}"
 
-        fthg = row.get("FTHG")
-        ftag = row.get("FTAG")
-        finished = pd.notna(fthg) and pd.notna(ftag)
-        match_dur = pd.Timedelta(minutes=115) if exact_t else pd.Timedelta(hours=24)
-        finished_at = ko + match_dur if finished else pd.NaT
+        fthg = _safe_nonneg_float(row.get("FTHG"))
+        ftag = _safe_nonneg_float(row.get("FTAG"))
+        finished = np.isfinite(fthg) and np.isfinite(ftag)
+        finished_at = ko + (match_delta if exact_t else day_delta) if finished else pd.NaT
         # Saat yoksa muhafazakar ertesi gun kesimi + gecikme
         avail_stats = (finished_at + delay_td) if finished else pd.NaT
         ref_val = row.get("Referee")
-        referee_id = str(ref_val).strip() if pd.notna(ref_val) and str(ref_val).strip() else None
+        referee_id = str(ref_val).strip() if ref_val is not None and pd.notna(ref_val) and str(ref_val).strip() else None
+        hthg = _safe_nonneg_float(row.get("HTHG"))
+        htag = _safe_nonneg_float(row.get("HTAG"))
+        ftr_val = row.get("FTR")
+        res_label = str(ftr_val).strip() if ftr_val is not None and pd.notna(ftr_val) else None
 
         fixture_rows.append(
             {
@@ -184,15 +214,15 @@ def ingest_football_data_csv(
                 "referee_id": referee_id,
                 "is_neutral": False,
                 "status": "FINISHED" if finished else "SCHEDULED",
-                "ft_home_goals": float(fthg) if finished else np.nan,
-                "ft_away_goals": float(ftag) if finished else np.nan,
-                "ht_home_goals": float(row["HTHG"]) if pd.notna(row.get("HTHG")) else np.nan,
-                "ht_away_goals": float(row["HTAG"]) if pd.notna(row.get("HTAG")) else np.nan,
-                "result_label": str(row["FTR"]).strip() if pd.notna(row.get("FTR")) else None,
+                "ft_home_goals": fthg if finished else np.nan,
+                "ft_away_goals": ftag if finished else np.nan,
+                "ht_home_goals": hthg,
+                "ht_away_goals": htag,
+                "result_label": res_label,
                 "event_at": ko,
                 # Fikstur programi mac oncesi bilinir; sonuc ancak mac bitimi + gecikme sonrasinda erisilir
-                "available_at": ko - pd.Timedelta(days=14),
-                "first_seen_at": ko - pd.Timedelta(days=14),
+                "available_at": ko - sched_delta,
+                "first_seen_at": ko - sched_delta,
                 "ingested_at": now_utc,
                 "match_finished_at": finished_at,
                 "stats_available_at": avail_stats,
@@ -201,6 +231,14 @@ def ingest_football_data_csv(
         )
 
         if finished:
+            hs = _safe_nonneg_float(row.get("HS"))
+            as_ = _safe_nonneg_float(row.get("AS"))
+            hst = _safe_nonneg_float(row.get("HST"))
+            ast = _safe_nonneg_float(row.get("AST"))
+            if np.isfinite(hs) and np.isfinite(hst) and hst > hs:
+                hst = np.nan
+            if np.isfinite(as_) and np.isfinite(ast) and ast > as_:
+                ast = np.nan
             common = {
                 "fixture_id": fixture_id,
                 "league_code": league_code,
@@ -229,16 +267,18 @@ def ingest_football_data_csv(
                     "team_id": home_id,
                     "opponent_id": away_id,
                     "is_home": True,
-                    "goals_for": float(fthg),
-                    "goals_against": float(ftag),
-                    "shots": float(row["HS"]) if pd.notna(row.get("HS")) else np.nan,
-                    "shots_on_target": float(row["HST"]) if pd.notna(row.get("HST")) else np.nan,
-                    "shots_against": float(row["AS"]) if pd.notna(row.get("AS")) else np.nan,
-                    "shots_on_target_against": float(row["AST"]) if pd.notna(row.get("AST")) else np.nan,
-                    "corners": float(row["HC"]) if pd.notna(row.get("HC")) else np.nan,
-                    "fouls": float(row["HF"]) if pd.notna(row.get("HF")) else np.nan,
-                    "yellow_cards": float(row["HY"]) if pd.notna(row.get("HY")) else np.nan,
-                    "red_cards": float(row["HR"]) if pd.notna(row.get("HR")) else np.nan,
+                    "goals_for": fthg,
+                    "goals_against": ftag,
+                    "ht_goals_for": hthg,
+                    "ht_goals_against": htag,
+                    "shots": hs,
+                    "shots_on_target": hst,
+                    "shots_against": as_,
+                    "shots_on_target_against": ast,
+                    "corners": _safe_nonneg_float(row.get("HC")),
+                    "fouls": _safe_nonneg_float(row.get("HF")),
+                    "yellow_cards": _safe_nonneg_float(row.get("HY")),
+                    "red_cards": _safe_nonneg_float(row.get("HR")),
                 }
             )
             team_rows.append(
@@ -247,16 +287,18 @@ def ingest_football_data_csv(
                     "team_id": away_id,
                     "opponent_id": home_id,
                     "is_home": False,
-                    "goals_for": float(ftag),
-                    "goals_against": float(fthg),
-                    "shots": float(row["AS"]) if pd.notna(row.get("AS")) else np.nan,
-                    "shots_on_target": float(row["AST"]) if pd.notna(row.get("AST")) else np.nan,
-                    "shots_against": float(row["HS"]) if pd.notna(row.get("HS")) else np.nan,
-                    "shots_on_target_against": float(row["HST"]) if pd.notna(row.get("HST")) else np.nan,
-                    "corners": float(row["AC"]) if pd.notna(row.get("AC")) else np.nan,
-                    "fouls": float(row["AF"]) if pd.notna(row.get("AF")) else np.nan,
-                    "yellow_cards": float(row["AY"]) if pd.notna(row.get("AY")) else np.nan,
-                    "red_cards": float(row["AR"]) if pd.notna(row.get("AR")) else np.nan,
+                    "goals_for": ftag,
+                    "goals_against": fthg,
+                    "ht_goals_for": htag,
+                    "ht_goals_against": hthg,
+                    "shots": as_,
+                    "shots_on_target": ast,
+                    "shots_against": hs,
+                    "shots_on_target_against": hst,
+                    "corners": _safe_nonneg_float(row.get("AC")),
+                    "fouls": _safe_nonneg_float(row.get("AF")),
+                    "yellow_cards": _safe_nonneg_float(row.get("AY")),
+                    "red_cards": _safe_nonneg_float(row.get("AR")),
                 }
             )
 
@@ -331,7 +373,7 @@ def ingest_combined_maclar_csv(
 ) -> dict[str, pd.DataFrame]:
     """Birlesik `maclar.csv` dosyasini (Lig, Sezon sutunlu) kanonik tablolara donusturur."""
     if isinstance(source_df_or_path, (str, Path)):
-        raw = pd.read_csv(source_df_or_path)
+        raw = pd.read_csv(source_df_or_path, low_memory=False)
     else:
         raw = source_df_or_path.copy()
 
@@ -455,3 +497,157 @@ def build_pilot_coverage_report(
             }
         )
     return pd.DataFrame(rows)
+
+
+MACLAR_COLUMNS: tuple[str, ...] = (
+    "Date",
+    "Time",
+    "Referee",
+    "HomeTeam",
+    "AwayTeam",
+    "FTHG",
+    "FTAG",
+    "FTR",
+    "HTHG",
+    "HTAG",
+    "HS",
+    "AS",
+    "HST",
+    "AST",
+    "HC",
+    "AC",
+    "HF",
+    "AF",
+    "HY",
+    "AY",
+    "HR",
+    "AR",
+    "B365H",
+    "B365D",
+    "B365A",
+    "PSH",
+    "PSD",
+    "PSA",
+    "AvgH",
+    "AvgD",
+    "AvgA",
+    "MaxH",
+    "MaxD",
+    "MaxA",
+    "B365CH",
+    "B365CD",
+    "B365CA",
+    "PSCH",
+    "PSCD",
+    "PSCA",
+    "AvgCH",
+    "AvgCD",
+    "AvgCA",
+    "Lig",
+    "LigAdi",
+    "Sezon",
+    "SezonKodu",
+)
+
+
+def convert_footballcsv_mirror_df(
+    raw_df: pd.DataFrame,
+    league_code: str,
+    season_code: str,
+) -> pd.DataFrame:
+    """GitHub footballcsv/cache.footballdata (Date, Team 1, FT, HT, Team 2) CSV'sini maclar.csv semasina cevirir."""
+    if raw_df.empty or not {"Date", "Team 1", "FT", "Team 2"}.issubset(raw_df.columns):
+        return pd.DataFrame(columns=list(MACLAR_COLUMNS))
+
+    parsed_dt = pd.to_datetime(raw_df["Date"], errors="coerce")
+    ft_scores = raw_df["FT"].astype(str).str.strip().str.extract(r"^(\d+)-(\d+)$")
+    valid = parsed_dt.notna() & ft_scores[0].notna() & ft_scores[1].notna()
+    if not valid.any():
+        return pd.DataFrame(columns=list(MACLAR_COLUMNS))
+
+    sub = raw_df.loc[valid].copy()
+    fthg = ft_scores.loc[valid, 0].astype(int)
+    ftag = ft_scores.loc[valid, 1].astype(int)
+    ftr = np.where(fthg > ftag, "H", np.where(ftag > fthg, "A", "D"))
+
+    hthg = np.full(len(sub), np.nan, dtype=float)
+    htag = np.full(len(sub), np.nan, dtype=float)
+    if "HT" in sub.columns:
+        ht_scores = sub["HT"].astype(str).str.strip().str.extract(r"^(\d+)-(\d+)$")
+        ht_valid = ht_scores[0].notna() & ht_scores[1].notna()
+        if ht_valid.any():
+            hthg[ht_valid.to_numpy()] = ht_scores.loc[ht_valid, 0].astype(float).to_numpy()
+            htag[ht_valid.to_numpy()] = ht_scores.loc[ht_valid, 1].astype(float).to_numpy()
+
+    season_norm = normalize_season_label(season_code)
+    out = pd.DataFrame(
+        {
+            "Date": parsed_dt.loc[valid].dt.strftime("%d/%m/%Y").to_numpy(),
+            "HomeTeam": sub["Team 1"].astype(str).str.strip().to_numpy(),
+            "AwayTeam": sub["Team 2"].astype(str).str.strip().to_numpy(),
+            "FTHG": fthg.to_numpy(),
+            "FTAG": ftag.to_numpy(),
+            "FTR": ftr,
+            "HTHG": hthg,
+            "HTAG": htag,
+            "Lig": league_code,
+            "LigAdi": TARGET_LEAGUES.get(league_code, league_code),
+            "Sezon": season_norm,
+            "SezonKodu": season_code,
+        }
+    )
+    return out.reindex(columns=list(MACLAR_COLUMNS))
+
+
+def clean_and_deduplicate_maclar_df(df: pd.DataFrame) -> pd.DataFrame:
+    """Negatif gol/sut, tutarsiz sut (HST > HS), <= 1.0 oran ve kopya maclari temizler."""
+    if df.empty:
+        return df.reindex(columns=list(MACLAR_COLUMNS))
+
+    work = df.reindex(columns=list(MACLAR_COLUMNS)).copy()
+    work = work.dropna(subset=["Date", "HomeTeam", "AwayTeam", "FTHG", "FTAG", "Lig"]).copy()
+
+    for col in ("FTHG", "FTAG", "HTHG", "HTAG", "HS", "AS", "HST", "AST", "HC", "AC", "HF", "AF", "HY", "AY", "HR", "AR"):
+        vals = pd.to_numeric(work[col], errors="coerce")
+        work[col] = vals.where(vals >= 0, np.nan)
+
+    work = work.dropna(subset=["FTHG", "FTAG"]).copy()
+    work.loc[work["HST"] > work["HS"], "HST"] = np.nan
+    work.loc[work["AST"] > work["AS"], "AST"] = np.nan
+
+    odds_cols = (
+        "B365H", "B365D", "B365A", "PSH", "PSD", "PSA", "AvgH", "AvgD", "AvgA",
+        "MaxH", "MaxD", "MaxA", "B365CH", "B365CD", "B365CA", "PSCH", "PSCD", "PSCA",
+        "AvgCH", "AvgCD", "AvgCA",
+    )
+    for col in odds_cols:
+        vals = pd.to_numeric(work[col], errors="coerce")
+        work[col] = vals.where(vals > 1.0, np.nan)
+
+    work["Lig"] = work["Lig"].astype(str).str.strip()
+    work["Sezon"] = work["Sezon"].astype(str).map(normalize_season_label)
+    work["FTR"] = np.where(
+        work["FTHG"] > work["FTAG"], "H", np.where(work["FTAG"] > work["FTHG"], "A", "D")
+    )
+
+    dt = pd.to_datetime(work["Date"].astype(str).str.strip(), dayfirst=True, format="mixed", errors="coerce")
+    work = work.loc[dt.notna()].copy()
+    work["_iso_dt"] = dt.loc[dt.notna()]
+    work["_date_key"] = work["_iso_dt"].dt.strftime("%Y%m%d")
+    work["_h_id"] = [_canonical_team_id(lg, hm) for lg, hm in zip(work["Lig"], work["HomeTeam"])]
+    work["_a_id"] = [_canonical_team_id(lg, aw) for lg, aw in zip(work["Lig"], work["AwayTeam"])]
+    # Tam istatistikli ve oranli satirlara her zaman oncelik ver
+    work["_rich_score"] = (
+        work["HS"].notna().astype(int) * 4
+        + work["B365H"].notna().astype(int) * 2
+        + work["Time"].notna().astype(int)
+        + work["HTHG"].notna().astype(int)
+    )
+    work = work.sort_values(
+        ["_iso_dt", "Lig", "_h_id", "_a_id", "_rich_score"],
+        ascending=[True, True, True, True, False],
+        kind="mergesort",
+    )
+    work = work.drop_duplicates(subset=["Lig", "Sezon", "_date_key", "_h_id", "_a_id"], keep="first")
+    work = work.drop(columns=["_iso_dt", "_date_key", "_h_id", "_a_id", "_rich_score"]).reset_index(drop=True)
+    return work

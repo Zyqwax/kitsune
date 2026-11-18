@@ -4,7 +4,22 @@ from __future__ import annotations
 
 from datetime import timedelta
 
-# 11 hedef lig (plan bolum 1)
+# Orijinal 11 hedef lig (ortak kiyaslama seti icin korunur)
+ORIGINAL_11_LEAGUES: tuple[str, ...] = (
+    "T1",
+    "E0",
+    "E1",
+    "D1",
+    "D2",
+    "SP1",
+    "SP2",
+    "I1",
+    "I2",
+    "F1",
+    "F2",
+)
+
+# 16 hedef lig
 TARGET_LEAGUES: dict[str, str] = {
     "T1": "Süper Lig",
     "E0": "Premier League",
@@ -17,6 +32,55 @@ TARGET_LEAGUES: dict[str, str] = {
     "I2": "Serie B",
     "F1": "Ligue 1",
     "F2": "Ligue 2",
+    "N1": "Eredivisie",
+    "P1": "Primeira Liga",
+    "B1": "Pro League",
+    "SC0": "Premiership",
+    "G1": "Super League",
+}
+
+# Ligler arasi Elo taban kalibrasyonu
+LEAGUE_BASE_ELO: dict[str, float] = {
+    "E0": 1560.0,
+    "SP1": 1560.0,
+    "D1": 1550.0,
+    "I1": 1550.0,
+    "F1": 1510.0,
+    "N1": 1490.0,
+    "P1": 1490.0,
+    "UEFA": 1540.0,
+    "T1": 1460.0,
+    "B1": 1460.0,
+    "SC0": 1430.0,
+    "G1": 1430.0,
+    "E1": 1450.0,
+    "D2": 1390.0,
+    "SP2": 1390.0,
+    "I2": 1380.0,
+    "F2": 1380.0,
+    "T2": 1340.0,
+    "CUP": 1450.0,
+    "INTL": 1500.0,
+}
+
+# GitHub footballcsv/cache.footballdata ayna dosya eslemesi
+FOOTBALLCSV_MIRROR_MAP: dict[str, str] = {
+    "T1": "tr.1.csv",
+    "E0": "eng.1.csv",
+    "E1": "eng.2.csv",
+    "D1": "de.1.csv",
+    "D2": "de.2.csv",
+    "SP1": "es.1.csv",
+    "SP2": "es.2.csv",
+    "I1": "it.1.csv",
+    "I2": "it.2.csv",
+    "F1": "fr.1.csv",
+    "F2": "fr.2.csv",
+    "N1": "nl.1.csv",
+    "P1": "pt.1.csv",
+    "B1": "be.1.csv",
+    "SC0": "sco.1.csv",
+    "G1": "gr.1.csv",
 }
 
 # Yukselme gecmisi ve oyuncu yuku icin destek yarismalari

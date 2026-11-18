@@ -12,20 +12,24 @@ import io
 import time
 import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Sequence
 
 import pandas as pd
 
-from kitsune.config import PILOT_LEAGUES, TARGET_LEAGUES
+from kitsune.config import FOOTBALLCSV_MIRROR_MAP, PILOT_LEAGUES, TARGET_LEAGUES
 from kitsune.data.ingestion import (
     archive_raw_payload,
+    clean_and_deduplicate_maclar_df,
+    convert_footballcsv_mirror_df,
     ingest_combined_maclar_csv,
     normalize_season_label,
 )
 from kitsune.data.schema import ParquetDuckDBStore
 
 URL_TEMPLATE = "https://www.football-data.co.uk/mmz4281/{sezon}/{lig}.csv"
+MIRROR_URL_TEMPLATE = "https://raw.githubusercontent.com/footballcsv/cache.footballdata/master/{szn_dir}/{fname}"
 
 RAW_COLUMNS: tuple[str, ...] = (
     "Date",
@@ -157,6 +161,54 @@ def fetch_single_season(
     return df
 
 
+def fetch_mirror_season(
+    league: str,
+    season_code: str,
+    cache_dir: Path,
+    raw_archive_dir: Path,
+    refresh: bool = False,
+    retries: int = 2,
+) -> pd.DataFrame | None:
+    """GitHub footballcsv/cache.footballdata yedek aynasindan tek lig-sezon indirir."""
+    mirror_file = FOOTBALLCSV_MIRROR_MAP.get(league)
+    if mirror_file is None:
+        return None
+    szn_label = normalize_season_label(season_code)
+    szn_dir = szn_label.replace("/", "-")
+    if szn_dir > "2023-24":
+        return None
+
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    cache_file = cache_dir / f"mirror_{league}_{season_code}.csv"
+    payload: bytes | None = None
+    if cache_file.exists() and not refresh:
+        payload = cache_file.read_bytes()
+    else:
+        url = MIRROR_URL_TEMPLATE.format(szn_dir=szn_dir, fname=mirror_file)
+        try:
+            payload = _download_bytes_with_backoff(url, retries=retries, base_sleep=0.3)
+        except Exception:
+            return None
+        if payload is None:
+            return None
+        cache_file.write_bytes(payload)
+        archive_raw_payload(
+            archive_dir=raw_archive_dir,
+            source="footballcsv_github_mirror",
+            request_scope=f"{league}:{season_code}",
+            payload=payload,
+            schema_license_version="footballcsv_v1",
+            ext="csv",
+        )
+
+    try:
+        raw_df = pd.read_csv(io.StringIO(payload.decode("utf-8", errors="replace")))
+    except Exception:
+        return None
+    converted = convert_footballcsv_mirror_df(raw_df, league_code=league, season_code=season_code)
+    return converted if not converted.empty else None
+
+
 def fetch_all(
     leagues: Sequence[str],
     start_year: int,
@@ -165,17 +217,41 @@ def fetch_all(
     refresh: bool = False,
     retries: int = 3,
     sleep_sec: float = 0.4,
+    use_mirror: bool = True,
+    try_primary: bool = False,
 ) -> Path:
-    """Secili lig/sezonlari indirir, maclar.csv ve Parquet/DuckDB tablolarini yazar."""
+    """Secili lig/sezonlari indirir, mevcut maclar.csv ile birlestirir ve Parquet/DuckDB tablolarini yazar."""
     out_dir.mkdir(parents=True, exist_ok=True)
     cache_dir = out_dir / "raw_cache"
     raw_archive_dir = out_dir / "raw_archive"
     codes = season_codes(start_year, end_year)
+    maclar_path = out_dir / "maclar.csv"
 
     parts: list[pd.DataFrame] = []
-    for lg in leagues:
-        for code in codes:
-            print(f"Kontrol/Indirme: {lg} ({normalize_season_label(code)})")
+    existing_pairs: set[tuple[str, str]] = set()
+    if maclar_path.exists():
+        existing_df = pd.read_csv(maclar_path, low_memory=False)
+        if not existing_df.empty and {"Lig", "Sezon"}.issubset(existing_df.columns):
+            parts.append(existing_df)
+            existing_pairs = set(
+                zip(
+                    existing_df["Lig"].astype(str).str.strip(),
+                    existing_df["Sezon"].astype(str).map(normalize_season_label),
+                )
+            )
+            print(f"Mevcut maclar.csv yuklendi: {len(existing_df)} satir, {len(existing_pairs)} lig-sezon.")
+
+    missing_jobs = [
+        (lg, code)
+        for lg in leagues
+        for code in codes
+        if (lg, normalize_season_label(code)) not in existing_pairs
+    ]
+    print(f"Eksik lig-sezon isi sayisi: {len(missing_jobs)}")
+
+    if try_primary and missing_jobs:
+        still_missing: list[tuple[str, str]] = []
+        for lg, code in missing_jobs:
             df = fetch_single_season(
                 league=lg,
                 season_code=code,
@@ -187,17 +263,38 @@ def fetch_all(
             )
             if df is not None and not df.empty:
                 parts.append(df)
+            else:
+                still_missing.append((lg, code))
+        missing_jobs = still_missing
+
+    if use_mirror and missing_jobs:
+        print(f"Yedek aynadan (footballcsv) {len(missing_jobs)} lig-sezon paralel indiriliyor...")
+        with ThreadPoolExecutor(max_workers=12) as pool:
+            futs = {
+                pool.submit(
+                    fetch_mirror_season,
+                    lg,
+                    code,
+                    cache_dir,
+                    raw_archive_dir,
+                    refresh,
+                    2,
+                ): (lg, code)
+                for lg, code in missing_jobs
+            }
+            for fut in as_completed(futs):
+                lg, code = futs[fut]
+                df = fut.result()
+                if df is not None and not df.empty:
+                    parts.append(df)
+                    print(f"  + {lg} {normalize_season_label(code)}: {len(df)} mac")
 
     if not parts:
-        raise RuntimeError("Hicbir gecerli mac verisi indirilemedi.")
+        raise RuntimeError("Hicbir gecerli mac verisi bulunamadi veya indirilemedi.")
 
-    combined = pd.concat(parts, ignore_index=True)
-    combined["_sort_dt"] = pd.to_datetime(combined["Date"], dayfirst=True, format="mixed", errors="coerce")
-    combined = combined.sort_values(["_sort_dt", "Lig", "HomeTeam"]).drop(columns=["_sort_dt"]).reset_index(drop=True)
-
-    maclar_path = out_dir / "maclar.csv"
+    combined = clean_and_deduplicate_maclar_df(pd.concat(parts, ignore_index=True))
     combined.to_csv(maclar_path, index=False)
-    print(f"\nToplam {len(combined)} mac -> {maclar_path}")
+    print(f"\nToplam {len(combined)} temiz ve tekil mac -> {maclar_path}")
 
     # Kanonik tablolari Parquet/DuckDB deposuna da yaz
     tables = ingest_combined_maclar_csv(combined)
@@ -231,13 +328,15 @@ def fetch_all(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Kitsune Football-Data.co.uk veri cekici")
+    parser = argparse.ArgumentParser(description="Kitsune Football-Data.co.uk + ayna veri cekici")
     parser.add_argument("--leagues", nargs="*", default=None, help="Ornegin: T1 E0 E1")
     parser.add_argument("--pilot-only", action="store_true", help="Yalniz T1, E0 ve E1 indir")
-    parser.add_argument("--start-year", type=int, default=2006)
+    parser.add_argument("--start-year", type=int, default=2000)
     parser.add_argument("--end-year", type=int, default=2026)
     parser.add_argument("--out-dir", type=Path, default=Path("data"))
     parser.add_argument("--refresh", action="store_true", help="Onbellekteki CSV'leri yeniden indir")
+    parser.add_argument("--use-mirror", action=argparse.BooleanOptionalAction, default=True)
+    parser.add_argument("--try-primary", action=argparse.BooleanOptionalAction, default=False)
     parser.add_argument("--retries", type=int, default=3)
     parser.add_argument("--sleep", type=float, default=0.4)
     args = parser.parse_args()
@@ -257,6 +356,8 @@ def main() -> None:
         refresh=args.refresh,
         retries=args.retries,
         sleep_sec=args.sleep,
+        use_mirror=args.use_mirror,
+        try_primary=args.try_primary,
     )
 
 

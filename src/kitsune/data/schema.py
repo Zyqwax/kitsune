@@ -92,6 +92,8 @@ TABLE_COLUMNS: dict[str, tuple[str, ...]] = {
         "metric_version",
         "goals_for",
         "goals_against",
+        "ht_goals_for",
+        "ht_goals_against",
         "shots",
         "shots_on_target",
         "shots_against",
