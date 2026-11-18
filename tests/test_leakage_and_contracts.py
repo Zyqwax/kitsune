@@ -9,6 +9,8 @@ import pytest
 from kitsune.config import CLASSES
 from kitsune.data.ingestion import (
     build_pilot_coverage_report,
+    clean_and_deduplicate_maclar_df,
+    convert_footballcsv_mirror_df,
     ingest_combined_maclar_csv,
     ingest_football_data_csv,
     normalize_season_label,
@@ -18,6 +20,7 @@ from kitsune.data.temporal import compute_cutoff, filter_available_as_of
 from kitsune.evaluation.metrics import compute_brier_multiclass, compute_log_loss, compute_rps
 from kitsune.evaluation.walk_forward import block_bootstrap_ci, check_promotion_gate, evaluate_common_and_full
 from kitsune.features.elo_form import PointInTimeElo, PointInTimeTeamForm
+from kitsune.features.elo_resolver import EloAndFormResolver
 from kitsune.features.squad_context import (
     ContextAndMarketFeatureBuilder,
     SquadFeatureBuilder,
@@ -520,3 +523,103 @@ def test_maclar_csv_ingestion_and_closing_odds_separation() -> None:
     assert fx.iloc[0]["referee_id"] == "Halil Umut Meler"
     assert (odds["is_closing_odds"] == False).sum() == 1  # noqa: E712
     assert (odds["is_closing_odds"] == True).sum() == 1  # noqa: E712
+
+
+def test_dedup_prefers_rich_row_and_cleans_invalid_values() -> None:
+    """Kopya maclarda tam istatistikli satir korunur, negatif veya imkansiz degerler temizlenir."""
+    mirror_raw = pd.DataFrame(
+        [
+            {"Date": "Fri Aug 11 2023", "Team 1": "PSV Eindhoven", "FT": "2-0", "HT": "1-0", "Team 2": "FC Utrecht"},
+            {"Date": "Sat Aug 12 2023", "Team 1": "Ajax", "FT": "4-1", "HT": "2-0", "Team 2": "Heracles"},
+        ]
+    )
+    conv = convert_footballcsv_mirror_df(mirror_raw, league_code="N1", season_code="2324")
+    assert len(conv) == 2
+    assert conv.iloc[0]["HTHG"] == 1.0 and conv.iloc[0]["HTAG"] == 0.0
+
+    rich_dup = pd.DataFrame(
+        [
+            {
+                "Date": "11/08/2023",
+                "Time": "20:00",
+                "HomeTeam": "PSV",
+                "AwayTeam": "Utrecht",
+                "FTHG": 2,
+                "FTAG": 0,
+                "FTR": "H",
+                "HS": 15,
+                "HST": 6,
+                "B365H": 1.35,
+                "B365D": 5.0,
+                "B365A": 8.0,
+                "Lig": "N1",
+                "Sezon": "2023/24",
+            },
+            {
+                "Date": "13/08/2023",
+                "HomeTeam": "Feyenoord",
+                "AwayTeam": "Zwolle",
+                "FTHG": 1,
+                "FTAG": 1,
+                "FTR": "D",
+                "HS": 4,
+                "HST": 9,  # Imkansiz: HST > HS -> NaN olmali
+                "B365H": 0.9,  # Gecersiz oran <= 1.0 -> NaN olmali
+                "Lig": "N1",
+                "Sezon": "2023/24",
+            },
+        ]
+    )
+    cleaned = clean_and_deduplicate_maclar_df(pd.concat([conv, rich_dup], ignore_index=True))
+    assert len(cleaned) == 3  # PSV-Utrecht tekillestirilmis olmali
+    psv_row = cleaned[cleaned["HomeTeam"].isin(["PSV", "PSV Eindhoven"])].iloc[0]
+    assert psv_row["HS"] == 15.0 and psv_row["B365H"] == 1.35
+    fey_row = cleaned[cleaned["HomeTeam"] == "Feyenoord"].iloc[0]
+    assert pd.isna(fey_row["HST"]) and pd.isna(fey_row["B365H"])
+
+
+def test_expanded_features_and_elo_resolver_no_leakage() -> None:
+    """Yeni HT/H2H/kart/ligler-arasi Elo ozellikleri ve EloAndFormResolver kesim kilidi testi."""
+    rows = [
+        {
+            "Date": "01/09/2024", "Time": "18:00", "HomeTeam": "Galatasaray", "AwayTeam": "Fenerbahce",
+            "FTHG": 3, "FTAG": 1, "FTR": "H", "HTHG": 2, "HTAG": 0,
+            "HS": 14, "AS": 10, "HST": 7, "AST": 3, "HF": 12, "AF": 15, "HY": 2, "AY": 4, "HR": 0, "AR": 1,
+        },
+        {
+            # Gelecekteki mac (hedef mac 2024-10-01 sonrasinda): kesinlikle dislanmali!
+            "Date": "10/10/2024", "Time": "18:00", "HomeTeam": "Galatasaray", "AwayTeam": "Fenerbahce",
+            "FTHG": 0, "FTAG": 5, "FTR": "A", "HTHG": 0, "HTAG": 3,
+            "HS": 5, "AS": 18, "HST": 1, "AST": 9, "HF": 18, "AF": 8, "HY": 5, "AY": 1, "HR": 1, "AR": 0,
+        },
+    ]
+    ing = ingest_football_data_csv(pd.DataFrame(rows), league_code="T1", season="2024/25")
+    n1_rows = [
+        {
+            "Date": "02/09/2024", "Time": "18:00", "HomeTeam": "PSV", "AwayTeam": "Ajax",
+            "FTHG": 2, "FTAG": 0, "FTR": "H", "HTHG": 1, "HTAG": 0,
+            "HS": 12, "AS": 8, "HST": 6, "AST": 2, "HF": 10, "AF": 11, "HY": 1, "AY": 2, "HR": 0, "AR": 0,
+        }
+    ]
+    ing_n1 = ingest_football_data_csv(pd.DataFrame(n1_rows), league_code="N1", season="2024/25")
+    fx_all = pd.concat([ing["fixture_version"], ing_n1["fixture_version"]], ignore_index=True)
+    tm_all = pd.concat([ing["team_match"], ing_n1["team_match"]], ignore_index=True)
+
+    resolver = EloAndFormResolver(fixtures_df=fx_all, team_matches_df=tm_all)
+    feat_t1, meta_t1 = resolver.resolve_match(
+        "T1:galatasaray", "T1:fenerbahce", kickoff_utc="2024-10-01T18:00:00Z", league_code="T1", allow_fetch=False
+    )
+    assert meta_t1["home_matches_found"] == 1
+    assert meta_t1["away_matches_found"] == 1
+    assert feat_t1.iloc[0]["h2h_matches"] == 1
+    assert feat_t1.iloc[0]["h2h_home_gd_shrunk"] == pytest.approx(2.0 / 5.0)
+    assert feat_t1.iloc[0]["home_ht_goals_for_ewm"] == pytest.approx(2.0)
+    assert feat_t1.iloc[0]["home_2h_goals_for_ewm"] == pytest.approx(1.0)
+    assert feat_t1.iloc[0]["home_shot_acc_ewm"] == pytest.approx(0.5)
+    assert feat_t1.iloc[0]["away_cards_ewm"] == pytest.approx(7.0)  # 4 sari + 3*1 kirmizi
+
+    # Ligler arasi Elo kalibrasyonu (T1=1460 vs N1=1490): elo_cross_diff, elo_diff'ten -30 puan dusuk olmali
+    feat_uefa, _ = resolver.resolve_match(
+        "T1:galatasaray", "N1:psv", kickoff_utc="2024-10-01T18:00:00Z", league_code="UEFA", allow_fetch=False
+    )
+    assert (feat_uefa.iloc[0]["elo_cross_diff"] - feat_uefa.iloc[0]["elo_diff"]) == pytest.approx(-30.0)

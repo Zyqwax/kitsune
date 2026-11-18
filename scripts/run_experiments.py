@@ -16,7 +16,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from kitsune.config import TARGET_LEAGUES
+from kitsune.config import ORIGINAL_11_LEAGUES, TARGET_LEAGUES
 from kitsune.data.ingestion import (
     build_pilot_coverage_report,
     ingest_combined_maclar_csv,
@@ -36,6 +36,7 @@ from kitsune.models.calibration import TemperatureCalibrator
 from kitsune.models.dixon_coles import DixonColesModel
 from kitsune.models.rich_model import (
     CORE_FEATURE_COLS,
+    EXPANDED_FEATURE_COLS,
     XG_FEATURE_COLS,
     FallbackModelRouter,
     MarketAdjustedModel,
@@ -162,8 +163,8 @@ def run_pipeline(tables: dict[str, pd.DataFrame], out_dir: Path) -> dict[str, An
     odds = tables["odds_snapshot"].copy()
 
     fx["cutoff_at"] = [
-        compute_cutoff(r["kickoff_utc"], "T-45m", has_exact_kickoff_time=bool(r["has_exact_kickoff_time"]))
-        for _, r in fx.iterrows()
+        compute_cutoff(k, "T-45m", has_exact_kickoff_time=bool(e))
+        for k, e in zip(fx["kickoff_utc"], fx["has_exact_kickoff_time"])
     ]
 
     store.write_parquet("fixture_version", fx, partition_cols=("league_code", "season"))
@@ -202,6 +203,7 @@ def run_pipeline(tables: dict[str, pd.DataFrame], out_dir: Path) -> dict[str, An
         "beta_logistic": lambda: BetaLogisticModel(),
         "dixon_coles": lambda: DixonColesModel(),
         "rich_core_only": lambda: RichTabularModel(feature_cols=CORE_FEATURE_COLS, use_lightgbm=True),
+        "rich_expanded": lambda: RichTabularModel(feature_cols=EXPANDED_FEATURE_COLS, use_lightgbm=True),
         "rich_core_plus_xg": lambda: RichTabularModel(
             feature_cols=CORE_FEATURE_COLS + XG_FEATURE_COLS, use_lightgbm=True
         ),
@@ -275,6 +277,48 @@ def run_pipeline(tables: dict[str, pd.DataFrame], out_dir: Path) -> dict[str, An
         else {"passed": False, "reason": "Yetersiz ortak xG maci"}
     )
 
+    # Mevcut 11-lig (2006/07+) cekirdek model vs 16-lig (2000/01+) genisletilmis model adil kiyaslama
+    baseline_vs_expanded: dict[str, Any] = {}
+    base_slice = dataset[
+        dataset["league_code"].isin(ORIGINAL_11_LEAGUES) & (dataset["season"].astype(str) >= "2006/07")
+    ].copy()
+    if not base_slice.empty and "rich_expanded" in preds_by_model:
+        try:
+            b_df, b_probs, _ = runner.run_season_folds(
+                base_slice,
+                lambda: RichTabularModel(feature_cols=CORE_FEATURE_COLS, use_lightgbm=True),
+                test_seasons=test_seasons,
+            )
+            e_df, e_probs = preds_by_model["rich_expanded"]
+            if not b_df.empty and not e_df.empty:
+                b_work = b_df[["fixture_id", "league_code", "season", "kickoff_utc", "result_label"]].copy()
+                b_work["b_a"], b_work["b_d"], b_work["b_h"] = b_probs[:, 0], b_probs[:, 1], b_probs[:, 2]
+                e_work = pd.DataFrame(
+                    {
+                        "fixture_id": e_df["fixture_id"].to_numpy(),
+                        "e_a": e_probs[:, 0],
+                        "e_d": e_probs[:, 1],
+                        "e_h": e_probs[:, 2],
+                    }
+                )
+                common_cmp = b_work.merge(e_work, on="fixture_id", how="inner")
+                if len(common_cmp) >= 20:
+                    pb = common_cmp[["b_a", "b_d", "b_h"]].to_numpy(dtype=float)
+                    pe = common_cmp[["e_a", "e_d", "e_h"]].to_numpy(dtype=float)
+                    baseline_vs_expanded = {
+                        "common_test_matches": int(len(common_cmp)),
+                        "baseline_11lg_2006": evaluate_predictions(common_cmp, pb),
+                        "expanded_16lg_2000": evaluate_predictions(common_cmp, pe),
+                        "promotion_gate": check_promotion_gate(common_cmp, "result_label", pb, pe, n_boot=200),
+                    }
+                    print(
+                        f"  [Adil Kiyaslama n={len(common_cmp)}] "
+                        f"eski_11lig={baseline_vs_expanded['baseline_11lg_2006']['log_loss']:.4f} vs "
+                        f"yeni_16lig={baseline_vs_expanded['expanded_16lg_2000']['log_loss']:.4f}"
+                    )
+        except ValueError as exc:
+            baseline_vs_expanded = {"error": str(exc)}
+
     print("[5/5] Pilot kapsama raporu ve ornek canli JSON/CSV teslimi...")
     cov = build_pilot_coverage_report(fx, odds, data_family="odds_1x2", horizon="T-45m")
     cal = TemperatureCalibrator().fit(
@@ -295,6 +339,7 @@ def run_pipeline(tables: dict[str, pd.DataFrame], out_dir: Path) -> dict[str, An
         "depth_experiment": depth_df.to_dict(orient="records"),
         "two_sample_evaluation": two_sample_rep,
         "xg_promotion_gate": gate_xg,
+        "baseline_vs_expanded_comparison": baseline_vs_expanded,
         "coverage_report_rows": len(cov),
         "live_exports": {"json": str(json_p), "csv": str(csv_p)},
     }
