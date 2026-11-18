@@ -61,6 +61,26 @@ CORE_FEATURE_COLS: tuple[str, ...] = (
     "diff_rest_hours",
 )
 
+EXPANDED_FEATURE_COLS: tuple[str, ...] = CORE_FEATURE_COLS + (
+    "elo_cross_diff",
+    "league_draw_rate",
+    "home_ht_goals_for_ewm",
+    "away_ht_goals_for_ewm",
+    "diff_ht_goals_for_ewm",
+    "home_2h_goals_for_ewm",
+    "away_2h_goals_for_ewm",
+    "diff_2h_goals_for_ewm",
+    "home_shot_acc_ewm",
+    "away_shot_acc_ewm",
+    "diff_shot_acc_ewm",
+    "home_cards_ewm",
+    "away_cards_ewm",
+    "diff_cards_ewm",
+    "diff_fouls_ewm",
+    "h2h_matches",
+    "h2h_home_gd_shrunk",
+)
+
 XG_FEATURE_COLS: tuple[str, ...] = (
     "home_xg_ewm",
     "home_xga_ewm",

@@ -8,7 +8,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from kitsune.config import SUPPORT_LEAGUES
+from kitsune.config import LEAGUE_BASE_ELO, SUPPORT_LEAGUES
 from kitsune.data.temporal import ensure_utc_series, ensure_utc_timestamp, filter_available_as_of
 
 
@@ -59,52 +59,48 @@ class PointInTimeElo:
             tm = team_matches_df[team_matches_df["is_home"] == True].copy()  # noqa: E712
             tm["match_finished_at"] = ensure_utc_series(tm["match_finished_at"])
             tm["available_at"] = ensure_utc_series(tm["available_at"])
-            if "first_seen_at" in tm.columns:
+            has_seen = "first_seen_at" in tm.columns
+            if has_seen:
                 tm["first_seen_at"] = ensure_utc_series(tm["first_seen_at"])
-            for _, row in tm.iterrows():
-                if pd.isna(row["goals_for"]) or pd.isna(row["goals_against"]) or pd.isna(row["match_finished_at"]):
+            for row in tm.to_dict("records"):
+                gf, ga, fin_at, eff_avail = row.get("goals_for"), row.get("goals_against"), row.get("match_finished_at"), row.get("available_at")
+                if pd.isna(gf) or pd.isna(ga) or pd.isna(fin_at) or pd.isna(eff_avail):
                     continue
-                eff_avail = row["available_at"]
-                if mode == "live" and "first_seen_at" in row.index and pd.notna(row["first_seen_at"]):
+                if mode == "live" and has_seen and pd.notna(row.get("first_seen_at")):
                     eff_avail = max(eff_avail, row["first_seen_at"])
-                if pd.isna(eff_avail):
-                    continue
-                ready_at = max(row["match_finished_at"], eff_avail)
+                ready_at = max(fin_at, eff_avail)
                 updates.append(
                     (
                         ready_at,
                         str(row["fixture_id"]),
                         str(row["team_id"]),
                         str(row["opponent_id"]),
-                        float(row["goals_for"]),
-                        float(row["goals_against"]),
+                        float(gf),
+                        float(ga),
                         False,
                         str(row["league_code"]),
                         str(row["season"]),
                     )
                 )
         else:
-            for _, row in df.iterrows():
-                if (
-                    pd.isna(row.get("ft_home_goals"))
-                    or pd.isna(row.get("ft_away_goals"))
-                    or pd.isna(row.get("match_finished_at"))
-                    or pd.isna(row.get(avail_col))
-                ):
+            has_seen = "first_seen_at" in df.columns
+            for row in df.to_dict("records"):
+                hg, ag, fin_at, av_raw = row.get("ft_home_goals"), row.get("ft_away_goals"), row.get("match_finished_at"), row.get(avail_col)
+                if pd.isna(hg) or pd.isna(ag) or pd.isna(fin_at) or pd.isna(av_raw):
                     continue
-                fin_at = ensure_utc_timestamp(row["match_finished_at"])
-                av_at = ensure_utc_timestamp(row[avail_col])
-                if mode == "live" and "first_seen_at" in row.index and pd.notna(row["first_seen_at"]):
-                    av_at = max(av_at, ensure_utc_timestamp(row["first_seen_at"]))
-                ready_at = max(fin_at, av_at)
+                fin_t = ensure_utc_timestamp(fin_at)
+                av_t = ensure_utc_timestamp(av_raw)
+                if mode == "live" and has_seen and pd.notna(row.get("first_seen_at")):
+                    av_t = max(av_t, ensure_utc_timestamp(row["first_seen_at"]))
+                ready_at = max(fin_t, av_t)
                 updates.append(
                     (
                         ready_at,
                         str(row["fixture_id"]),
                         str(row["home_team_id"]),
                         str(row["away_team_id"]),
-                        float(row["ft_home_goals"]),
-                        float(row["ft_away_goals"]),
+                        float(hg),
+                        float(ag),
                         bool(row.get("is_neutral", False)),
                         str(row["league_code"]),
                         str(row["season"]),
@@ -117,7 +113,7 @@ class PointInTimeElo:
         queries = sorted(
             [
                 (
-                    row["cutoff_at"],
+                    cutoff_val,
                     idx,
                     str(row["fixture_id"]),
                     str(row["home_team_id"]),
@@ -126,7 +122,7 @@ class PointInTimeElo:
                     str(row["league_code"]),
                     str(row["season"]),
                 )
-                for idx, row in df.iterrows()
+                for idx, cutoff_val, row in zip(df.index.tolist(), df["cutoff_at"].tolist(), df.to_dict("records"))
             ],
             key=lambda x: x[0],
         )
@@ -134,6 +130,7 @@ class PointInTimeElo:
         ratings: dict[str, float] = {}
         last_season: dict[str, str] = {}
         last_league: dict[str, str] = {}
+        dom_league: dict[str, str] = {}
         match_counts: dict[str, int] = {}
 
         def _get_rating(team_id: str, league: str, season: str) -> float:
@@ -141,19 +138,23 @@ class PointInTimeElo:
                 ratings[team_id] = self.base_rating
                 last_season[team_id] = season
                 last_league[team_id] = league
+                if league not in SUPPORT_LEAGUES:
+                    dom_league[team_id] = league
                 match_counts[team_id] = 0
                 return ratings[team_id]
-            if last_season[team_id] != season:
-                # Sezon gecisinde ortalamaya cekme + lig degisimi (yukselme/dusme) onculu
-                r = self.season_carryover * ratings[team_id] + (1.0 - self.season_carryover) * self.base_rating
-                prev_lg = last_league[team_id]
-                if prev_lg in ("E1", "T2", "D2", "SP2", "I2", "F2") and league in ("E0", "T1", "D1", "SP1", "I1", "F1"):
-                    r += self.promotion_league_offset
-                elif prev_lg in ("E0", "T1", "D1", "SP1", "I1", "F1") and league in ("E1", "T2", "D2", "SP2", "I2", "F2"):
-                    r -= self.promotion_league_offset
-                ratings[team_id] = r
-                last_season[team_id] = season
+            if league not in SUPPORT_LEAGUES:
+                if last_season[team_id] != season:
+                    # Sezon gecisinde ortalamaya cekme + lig degisimi (yukselme/dusme) onculu
+                    r = self.season_carryover * ratings[team_id] + (1.0 - self.season_carryover) * self.base_rating
+                    prev_lg = dom_league.get(team_id, last_league[team_id])
+                    if prev_lg in ("E1", "T2", "D2", "SP2", "I2", "F2") and league in ("E0", "T1", "D1", "SP1", "I1", "F1"):
+                        r += self.promotion_league_offset
+                    elif prev_lg in ("E0", "T1", "D1", "SP1", "I1", "F1") and league in ("E1", "T2", "D2", "SP2", "I2", "F2"):
+                        r -= self.promotion_league_offset
+                    ratings[team_id] = r
+                    last_season[team_id] = season
                 last_league[team_id] = league
+                dom_league[team_id] = league
             return ratings[team_id]
 
         out_records: dict[int, dict[str, Any]] = {}
@@ -182,12 +183,19 @@ class PointInTimeElo:
 
             r_home = _get_rating(h_team, q_league, q_season)
             r_away = _get_rating(a_team, q_league, q_season)
+            h_lg = dom_league.get(h_team, q_league)
+            a_lg = dom_league.get(a_team, q_league)
+            r_home_cross = r_home + (LEAGUE_BASE_ELO.get(h_lg, self.base_rating) - self.base_rating)
+            r_away_cross = r_away + (LEAGUE_BASE_ELO.get(a_lg, self.base_rating) - self.base_rating)
+            adv = 0.0 if neutral else self.home_advantage
             out_records[orig_idx] = {
                 "fixture_id": q_fid,
                 "elo_home": r_home,
                 "elo_away": r_away,
-                "elo_diff": (r_home + (0.0 if neutral else self.home_advantage)) - r_away,
+                "elo_diff": (r_home + adv) - r_away,
                 "elo_expected_home": self.expected_home_score(r_home, r_away, is_neutral=neutral),
+                "elo_cross_diff": (r_home_cross + adv) - r_away_cross,
+                "elo_cross_expected_home": self.expected_home_score(r_home_cross, r_away_cross, is_neutral=neutral),
                 "elo_home_matches": match_counts.get(h_team, 0),
                 "elo_away_matches": match_counts.get(a_team, 0),
             }
@@ -212,16 +220,22 @@ class PointInTimeTeamForm:
     metrics: tuple[str, ...] = (
         "goals_for",
         "goals_against",
+        "ht_goals_for",
+        "ht_goals_against",
         "shots",
         "shots_against",
         "shots_on_target",
         "shots_on_target_against",
         "corners",
+        "fouls",
+        "yellow_cards",
+        "red_cards",
         "xg",
         "xga",
         "npxg",
         "npxga",
     )
+    h2h_prior_strength: float = 4.0
 
     def _ewm_mean(self, values: np.ndarray) -> float:
         valid = values[~np.isnan(values)]
@@ -260,9 +274,10 @@ class PointInTimeTeamForm:
         df["cutoff_at"] = ensure_utc_series(df["cutoff_at"])
         cutoff_ns_all = pd.DatetimeIndex(df["cutoff_at"]).as_unit("ns").asi8
 
-        # Takim ve lig-sezon prefix indekslerini olustur
+        # Takim, H2H ve lig-sezon prefix indekslerini olustur
         team_index: dict[str, dict[str, Any]] = {}
         lg_prefix: dict[tuple[str, str], dict[str, Any]] = {}
+        h2h_index: dict[tuple[str, str], tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]] = {}
         global_prefix: dict[str, Any] | None = None
 
         if not team_matches_df.empty:
@@ -289,6 +304,9 @@ class PointInTimeTeamForm:
 
                 tm["_ready_ns"] = ready_ns
                 tm["_event_ns"] = ev_ns
+                gf_num = pd.to_numeric(tm["goals_for"], errors="coerce")
+                ga_num = pd.to_numeric(tm["goals_against"], errors="coerce")
+                tm["_is_draw"] = np.where(gf_num.notna() & ga_num.notna(), (gf_num == ga_num).astype(float), np.nan)
                 tm = tm.sort_values(["_ready_ns", "_event_ns"], kind="mergesort").reset_index(drop=True)
 
                 def _build_prefix_entry(sub_df: pd.DataFrame) -> dict[str, Any]:
@@ -297,7 +315,7 @@ class PointInTimeTeamForm:
                     m_csum: dict[str, np.ndarray] = {}
                     m_ccnt: dict[str, np.ndarray] = {}
                     m_vals: dict[str, np.ndarray] = {}
-                    for m in self.metrics:
+                    for m in (*self.metrics, "_is_draw"):
                         if m in sub_df.columns:
                             v = sub_df[m].to_numpy(dtype=float)
                             not_na = ~np.isnan(v)
@@ -310,6 +328,23 @@ class PointInTimeTeamForm:
                 global_prefix = _build_prefix_entry(tm)
                 for (lg_k, szn_k), grp in tm.groupby(["league_code", "season"], sort=False):
                     lg_prefix[(str(lg_k), str(szn_k))] = _build_prefix_entry(grp)
+
+                tm_home = tm[tm["is_home"] == True]  # noqa: E712
+                if not tm_home.empty and "opponent_id" in tm_home.columns:
+                    t1_s = tm_home["team_id"].astype(str)
+                    t2_s = tm_home["opponent_id"].astype(str)
+                    pair_lo = np.where(t1_s <= t2_s, t1_s, t2_s)
+                    pair_hi = np.where(t1_s <= t2_s, t2_s, t1_s)
+                    tm_home = tm_home.assign(_plo=pair_lo, _phi=pair_hi)
+                    for (p_lo, p_hi), grp in tm_home.groupby(["_plo", "_phi"], sort=False):
+                        gf_h = pd.to_numeric(grp["goals_for"], errors="coerce").to_numpy(dtype=float)
+                        ga_h = pd.to_numeric(grp["goals_against"], errors="coerce").to_numpy(dtype=float)
+                        h2h_index[(str(p_lo), str(p_hi))] = (
+                            grp["_ready_ns"].to_numpy(dtype=np.int64),
+                            grp["fixture_id"].astype(str).to_numpy(),
+                            grp["team_id"].astype(str).to_numpy(),
+                            gf_h - ga_h,
+                        )
 
                 for tid, grp in tm.groupby("team_id", sort=False):
                     ev_arr = grp["_event_ns"].to_numpy(dtype=np.int64)
@@ -378,6 +413,34 @@ class PointInTimeTeamForm:
                 league_priors[m] = val
 
             feat["league_season_avg_goals"] = league_priors.get("goals_for", float("nan"))
+            draw_r = _prefix_mean(lg_entry, "_is_draw", int(c_ns), fid)
+            if np.isnan(draw_r):
+                draw_r = _prefix_mean(global_prefix, "_is_draw", int(c_ns), fid)
+            feat["league_draw_rate"] = draw_r if np.isfinite(draw_r) else 0.26
+
+            pair_key = (home_id, away_id) if home_id <= away_id else (away_id, home_id)
+            h2h_entry = h2h_index.get(pair_key)
+            if h2h_entry is None:
+                feat["h2h_matches"] = 0
+                feat["h2h_home_gd_shrunk"] = 0.0
+            else:
+                h_rns, h_fids, h_homes, h_gds = h2h_entry
+                h_end = int(np.searchsorted(h_rns, int(c_ns), side="right"))
+                if h_end == 0:
+                    feat["h2h_matches"] = 0
+                    feat["h2h_home_gd_shrunk"] = 0.0
+                else:
+                    gd_sum = 0.0
+                    gd_cnt = 0
+                    for h_i in range(h_end):
+                        if h_fids[h_i] == fid:
+                            continue
+                        g_diff = h_gds[h_i]
+                        if np.isfinite(g_diff):
+                            gd_sum += float(g_diff) if h_homes[h_i] == home_id else -float(g_diff)
+                            gd_cnt += 1
+                    feat["h2h_matches"] = gd_cnt
+                    feat["h2h_home_gd_shrunk"] = float(gd_sum / (gd_cnt + self.h2h_prior_strength)) if gd_cnt > 0 else 0.0
 
             for side, tid in (("home", home_id), ("away", away_id)):
                 t_data = team_index.get(tid)
@@ -480,6 +543,33 @@ class PointInTimeTeamForm:
                 feat[f"matchup_away_{m_for}_vs_home_{m_ag}"] = (
                     0.5 * (aa_att + ha_def) if np.isfinite(aa_att) and np.isfinite(ha_def) else float("nan")
                 )
+
+            # Ilk yari / ikinci yari momentumu, sut isabet orani, disiplin (kart/faul) ozellikleri
+            for side in ("home", "away"):
+                gf_e = feat.get(f"{side}_goals_for_ewm", float("nan"))
+                ht_e = feat.get(f"{side}_ht_goals_for_ewm", float("nan"))
+                feat[f"{side}_2h_goals_for_ewm"] = gf_e - ht_e if np.isfinite(gf_e) and np.isfinite(ht_e) else float("nan")
+
+                sh_e = feat.get(f"{side}_shots_ewm", float("nan"))
+                sot_e = feat.get(f"{side}_shots_on_target_ewm", float("nan"))
+                feat[f"{side}_shot_acc_ewm"] = sot_e / max(sh_e, 1.0) if np.isfinite(sh_e) and np.isfinite(sot_e) else float("nan")
+
+                yc_e = feat.get(f"{side}_yellow_cards_ewm", float("nan"))
+                rc_e = feat.get(f"{side}_red_cards_ewm", float("nan"))
+                feat[f"{side}_cards_ewm"] = (
+                    yc_e + 3.0 * (rc_e if np.isfinite(rc_e) else 0.0) if np.isfinite(yc_e) else float("nan")
+                )
+
+            def _diff_col(col_suffix: str) -> float:
+                hv = feat.get(f"home_{col_suffix}", float("nan"))
+                av = feat.get(f"away_{col_suffix}", float("nan"))
+                return float(hv - av) if np.isfinite(hv) and np.isfinite(av) else float("nan")
+
+            feat["diff_ht_goals_for_ewm"] = _diff_col("ht_goals_for_ewm")
+            feat["diff_2h_goals_for_ewm"] = _diff_col("2h_goals_for_ewm")
+            feat["diff_shot_acc_ewm"] = _diff_col("shot_acc_ewm")
+            feat["diff_cards_ewm"] = _diff_col("cards_ewm")
+            feat["diff_fouls_ewm"] = _diff_col("fouls_ewm")
 
             rows.append(feat)
 

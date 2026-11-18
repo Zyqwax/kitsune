@@ -338,31 +338,81 @@ class ContextAndMarketFeatureBuilder:
             if not ctx.empty:
                 ctx_by_fid = {str(k): g for k, g in ctx.groupby("fixture_id", sort=False)}
 
-        odds_by_fid: dict[str, pd.DataFrame] = {}
+        odds_index: dict[str, tuple[np.ndarray, list[str], np.ndarray, np.ndarray, np.ndarray]] = {}
         if odds_df is not None and not odds_df.empty:
             odds = odds_df.copy()
-            odds["available_at"] = ensure_utc_series(odds["available_at"])
             if "is_closing_odds" in odds.columns:
                 odds = odds[odds["is_closing_odds"] == False].copy()  # noqa: E712
             if not odds.empty:
-                odds_by_fid = {str(k): g for k, g in odds.groupby("fixture_id", sort=False)}
+                av_o = ensure_utc_series(odds["available_at"])
+                valid_o = av_o.notna()
+                if mode == "live" and "first_seen_at" in odds.columns:
+                    seen_o = ensure_utc_series(odds["first_seen_at"])
+                    valid_o &= seen_o.notna()
+                else:
+                    seen_o = None
+                oh = pd.to_numeric(odds["odds_home"], errors="coerce").to_numpy(dtype=float)
+                od = pd.to_numeric(odds["odds_draw"], errors="coerce").to_numpy(dtype=float)
+                oa = pd.to_numeric(odds["odds_away"], errors="coerce").to_numpy(dtype=float)
+                valid_o &= np.isfinite(oh) & np.isfinite(od) & np.isfinite(oa) & (oh > 1.0) & (od > 1.0) & (oa > 1.0)
+
+                odds = odds.loc[valid_o].copy()
+                if not odds.empty:
+                    av_ns_o = pd.DatetimeIndex(av_o.loc[valid_o]).as_unit("ns").asi8
+                    eff_ns_o = av_ns_o
+                    if seen_o is not None:
+                        seen_ns_o = pd.DatetimeIndex(seen_o.loc[valid_o]).as_unit("ns").asi8
+                        eff_ns_o = np.maximum(av_ns_o, seen_ns_o)
+                    odds["_eff_ns"] = eff_ns_o
+                    odds["_av_ns"] = av_ns_o
+                    if "ingested_at" in odds.columns:
+                        ing_o = ensure_utc_series(odds["ingested_at"])
+                        odds["_ing_ns"] = np.where(
+                            ing_o.notna(),
+                            pd.DatetimeIndex(ing_o.fillna(pd.Timestamp(0, tz="UTC"))).as_unit("ns").asi8,
+                            0,
+                        )
+                    else:
+                        odds["_ing_ns"] = 0
+
+                    oh_v = oh[valid_o.to_numpy()]
+                    od_v = od[valid_o.to_numpy()]
+                    oa_v = oa[valid_o.to_numpy()]
+                    inv_a = 1.0 / oa_v
+                    inv_d = 1.0 / od_v
+                    inv_h = 1.0 / oh_v
+                    ov = inv_a + inv_d + inv_h
+                    odds["_pa"] = inv_a / ov
+                    odds["_pd"] = inv_d / ov
+                    odds["_ph"] = inv_h / ov
+                    odds = odds.sort_values(["_av_ns", "_ing_ns"], kind="mergesort")
+                    for fid_k, grp in odds.groupby("fixture_id", sort=False):
+                        odds_index[str(fid_k)] = (
+                            grp["_eff_ns"].to_numpy(dtype=np.int64),
+                            grp["bookmaker"].astype(str).tolist() if "bookmaker" in grp.columns else [""] * len(grp),
+                            grp["_pa"].to_numpy(dtype=float),
+                            grp["_pd"].to_numpy(dtype=float),
+                            grp["_ph"].to_numpy(dtype=float),
+                        )
 
         day_ns = 86_400_000_000_000
         rows: list[dict[str, Any]] = []
         fids_list = df["fixture_id"].astype(str).tolist()
         homes_list = df["home_team_id"].astype(str).tolist()
         aways_list = df["away_team_id"].astype(str).tolist()
+        has_ctx = bool(ctx_by_fid)
+        ko_ts_list = df["kickoff_utc"].tolist() if has_ctx else [None] * len(fids_list)
+        cutoff_ts_list = df["cutoff_at"].tolist() if has_ctx else [None] * len(fids_list)
 
-        for fid, home_id, away_id, ko_ts, cutoff_ts, ko_ns, c_ns in zip(
-            fids_list, homes_list, aways_list, df["kickoff_utc"], df["cutoff_at"], ko_ns_all, cutoff_ns_all
+        for fid, home_id, away_id, cutoff_ts, ko_ns, c_ns in zip(
+            fids_list, homes_list, aways_list, cutoff_ts_list, ko_ns_all, cutoff_ns_all
         ):
+            c_ns_i = int(c_ns)
+            ko_ns_i = int(ko_ns)
             row: dict[str, Any] = {"fixture_id": fid}
             for side, tid in (("home", home_id), ("away", away_id)):
                 t_data = tm_index.get(tid)
-                if t_data is None:
-                    end = 0
-                else:
-                    end = int(np.searchsorted(t_data["ready_ns"], int(c_ns), side="right"))
+                end = int(np.searchsorted(t_data["ready_ns"], c_ns_i, side="right")) if t_data is not None else 0
 
                 if end == 0 or t_data is None:
                     row[f"{side}_rest_hours"] = float("nan")
@@ -372,12 +422,17 @@ class ContextAndMarketFeatureBuilder:
                     row[f"{side}_extra_time_30d"] = 0.0
                     continue
 
-                idx_slice = np.arange(end)
-                fids_sub = t_data["fids"][idx_slice]
-                if np.any(fids_sub == fid):
-                    idx_slice = idx_slice[fids_sub != fid]
+                fids_sub = t_data["fids"][:end]
+                fin_sub = t_data["fin_ns"][:end]
+                ev_sub = t_data["event_ns"][:end]
+                et_sub = t_data["extra_time"][:end]
+                if fids_sub[-1] == fid or (end > 1 and fid in fids_sub[-4:]):
+                    keep_m = fids_sub != fid
+                    fin_sub = fin_sub[keep_m]
+                    ev_sub = ev_sub[keep_m]
+                    et_sub = et_sub[keep_m]
 
-                if len(idx_slice) == 0:
+                if len(fin_sub) == 0:
                     row[f"{side}_rest_hours"] = float("nan")
                     row[f"{side}_matches_7d"] = 0
                     row[f"{side}_matches_14d"] = 0
@@ -385,14 +440,13 @@ class ContextAndMarketFeatureBuilder:
                     row[f"{side}_extra_time_30d"] = 0.0
                     continue
 
-                last_fin_ns = int(np.max(t_data["fin_ns"][idx_slice]))
-                row[f"{side}_rest_hours"] = float((int(ko_ns) - last_fin_ns) / 3.6e12)
-                ev_sub = t_data["event_ns"][idx_slice]
-                for days in (7, 14, 30):
-                    w_mask = ev_sub >= int(ko_ns) - days * day_ns
-                    row[f"{side}_matches_{days}d"] = int(np.sum(w_mask))
-                    if days == 30:
-                        row[f"{side}_extra_time_30d"] = float(np.sum(t_data["extra_time"][idx_slice][w_mask]))
+                last_fin_ns = int(np.max(fin_sub))
+                row[f"{side}_rest_hours"] = float((ko_ns_i - last_fin_ns) / 3.6e12)
+                row[f"{side}_matches_7d"] = int(np.sum(ev_sub >= ko_ns_i - 7 * day_ns))
+                row[f"{side}_matches_14d"] = int(np.sum(ev_sub >= ko_ns_i - 14 * day_ns))
+                w30 = ev_sub >= ko_ns_i - 30 * day_ns
+                row[f"{side}_matches_30d"] = int(np.sum(w30))
+                row[f"{side}_extra_time_30d"] = float(np.sum(et_sub[w30]))
 
             if np.isfinite(row["home_rest_hours"]) and np.isfinite(row["away_rest_hours"]):
                 row["diff_rest_hours"] = row["home_rest_hours"] - row["away_rest_hours"]
@@ -406,7 +460,7 @@ class ContextAndMarketFeatureBuilder:
             row["travel_distance_km"] = float("nan")
             row["is_approx_distance"] = True
 
-            if fid in ctx_by_fid:
+            if has_ctx and fid in ctx_by_fid:
                 fx_ctx = latest_version_as_of(
                     ctx_by_fid[fid],
                     cutoff_at=cutoff_ts,
@@ -424,29 +478,30 @@ class ContextAndMarketFeatureBuilder:
                         )
 
             # Kesim anindaki marj duzeltilmis piyasa uzlasisi (A, D, H)
-            row["mkt_p_away"] = float("nan")
-            row["mkt_p_draw"] = float("nan")
-            row["mkt_p_home"] = float("nan")
-            row["mkt_bookmaker_count"] = 0
-            if fid in odds_by_fid:
-                fx_odds = latest_version_as_of(
-                    odds_by_fid[fid],
-                    cutoff_at=cutoff_ts,
-                    key_cols=("fixture_id", "bookmaker"),
-                    mode=mode,  # type: ignore[arg-type]
-                )
-                if not fx_odds.empty:
-                    probs = [
-                        normalize_1x2_odds(float(r["odds_home"]), float(r["odds_draw"]), float(r["odds_away"]))
-                        for _, r in fx_odds.iterrows()
-                    ]
-                    valid_p = [p for p in probs if all(np.isfinite(p))]
-                    if valid_p:
-                        arr = np.asarray(valid_p, dtype=float)
-                        row["mkt_p_away"] = float(arr[:, 0].mean())
-                        row["mkt_p_draw"] = float(arr[:, 1].mean())
-                        row["mkt_p_home"] = float(arr[:, 2].mean())
-                        row["mkt_bookmaker_count"] = len(valid_p)
+            o_entry = odds_index.get(fid)
+            if o_entry is None:
+                row["mkt_p_away"] = float("nan")
+                row["mkt_p_draw"] = float("nan")
+                row["mkt_p_home"] = float("nan")
+                row["mkt_bookmaker_count"] = 0
+            else:
+                o_eff, o_bm, o_pa, o_pd, o_ph = o_entry
+                latest_by_bm: dict[str, tuple[float, float, float]] = {}
+                for k_i in range(len(o_eff)):
+                    if int(o_eff[k_i]) <= c_ns_i:
+                        latest_by_bm[o_bm[k_i]] = (float(o_pa[k_i]), float(o_pd[k_i]), float(o_ph[k_i]))
+                if latest_by_bm:
+                    vals = list(latest_by_bm.values())
+                    n_bm = len(vals)
+                    row["mkt_p_away"] = sum(v[0] for v in vals) / n_bm
+                    row["mkt_p_draw"] = sum(v[1] for v in vals) / n_bm
+                    row["mkt_p_home"] = sum(v[2] for v in vals) / n_bm
+                    row["mkt_bookmaker_count"] = n_bm
+                else:
+                    row["mkt_p_away"] = float("nan")
+                    row["mkt_p_draw"] = float("nan")
+                    row["mkt_p_home"] = float("nan")
+                    row["mkt_bookmaker_count"] = 0
 
             rows.append(row)
 

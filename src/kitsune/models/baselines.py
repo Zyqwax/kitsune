@@ -79,6 +79,13 @@ class ClassFrequencyModel(BaseMatchModel):
         return validate_and_normalize_probs(out)
 
 
+def elo_draw_prob(elo_diff: float, draw_base: float = 0.28, scale: float = 280.0) -> float:
+    """Davidson / |elo_diff| yaklasimiyla Elo farkindan beraberlik olasiligi uretir."""
+    if not np.isfinite(elo_diff):
+        return float(draw_base)
+    return float(np.clip(draw_base * np.exp(-0.5 * (abs(elo_diff) / scale) ** 2), 0.05, 0.45))
+
+
 @dataclass
 class EloProbabilityModel(BaseMatchModel):
     """Elo farki uzerinden kalibre edilmis coklu sinif lojistik taban modeli."""
@@ -88,11 +95,21 @@ class EloProbabilityModel(BaseMatchModel):
     _pipeline: Pipeline | None = field(default=None, init=False, repr=False)
 
     def _extract_x(self, df: pd.DataFrame) -> np.ndarray:
-        if "elo_diff" not in df.columns:
+        if "elo_cross_diff" in df.columns:
+            diff = pd.to_numeric(df["elo_cross_diff"], errors="coerce").to_numpy(dtype=float)
+            if "elo_diff" in df.columns:
+                raw_d = pd.to_numeric(df["elo_diff"], errors="coerce").to_numpy(dtype=float)
+                diff = np.where(np.isfinite(diff), diff, raw_d)
+        elif "elo_diff" in df.columns:
+            diff = pd.to_numeric(df["elo_diff"], errors="coerce").to_numpy(dtype=float)
+        else:
             raise KeyError("EloProbabilityModel icin 'elo_diff' sutunu gereklidir.")
-        diff = df["elo_diff"].to_numpy(dtype=float)
         abs_diff = np.abs(diff)
-        return np.column_stack([diff, abs_diff])
+        sq_diff = (diff / 400.0) ** 2
+        if "league_draw_rate" in df.columns:
+            ldr = pd.to_numeric(df["league_draw_rate"], errors="coerce").to_numpy(dtype=float)
+            return np.column_stack([diff, abs_diff, sq_diff, ldr])
+        return np.column_stack([diff, abs_diff, sq_diff])
 
     def fit(self, df: pd.DataFrame, y: pd.Series | np.ndarray) -> "EloProbabilityModel":
         x = self._extract_x(df)
