@@ -785,7 +785,8 @@ def test_openai_compatible_api_and_webui_endpoints(tmp_path) -> None:
         base = f"http://127.0.0.1:{port}"
         with urllib.request.urlopen(f"{base}/") as r:
             html = r.read().decode("utf-8")
-            assert r.status == 200 and "Kitsune" in html and "/v1/chat/completions" in html
+            assert r.status == 200 and "Kitsune" in html and "homeList" in html
+            assert "OpenAI Chat / API Testi" not in html
 
         with urllib.request.urlopen(f"{base}/health") as r:
             h_json = json.loads(r.read().decode("utf-8"))
@@ -799,16 +800,48 @@ def test_openai_compatible_api_and_webui_endpoints(tmp_path) -> None:
             t_json = json.loads(r.read().decode("utf-8"))
             assert len(t_json["teams"]) == 4
 
-        req_p = urllib.request.Request(
+        req_p0 = urllib.request.Request(
             f"{base}/v1/predict",
-            data=json.dumps({"home": "Galatasaray", "away": "Fenerbahce", "league_code": "T1", "allow_fetch": False}).encode("utf-8"),
+            data=json.dumps(
+                {"home": "Galatasaray", "away": "Fenerbahce", "league_code": "T1", "draw_margin": 0.0, "allow_fetch": False}
+            ).encode("utf-8"),
             headers={"Content-Type": "application/json"},
             method="POST",
         )
-        with urllib.request.urlopen(req_p) as r:
-            p_json = json.loads(r.read().decode("utf-8"))
-            rich_out = p_json["models"]["kitsune-rich-v1"]
-            assert abs(rich_out["p_home"] + rich_out["p_draw"] + rich_out["p_away"] - 1.0) < 1e-3
+        with urllib.request.urlopen(req_p0) as r:
+            p0_json = json.loads(r.read().decode("utf-8"))
+            r0 = p0_json["models"]["kitsune-rich-v1"]
+            assert abs(r0["p_home"] + r0["p_draw"] + r0["p_away"] - 1.0) < 1e-3
+
+        req_p1 = urllib.request.Request(
+            f"{base}/v1/predict",
+            data=json.dumps(
+                {"home": "Galatasaray", "away": "Fenerbahce", "league_code": "T1", "draw_margin": 0.25, "allow_fetch": False}
+            ).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req_p1) as r:
+            p1_json = json.loads(r.read().decode("utf-8"))
+            r1 = p1_json["models"]["kitsune-rich-v1"]
+            assert abs(r1["p_home"] + r1["p_draw"] + r1["p_away"] - 1.0) < 1e-3
+            assert r1["p_draw"] > r0["p_draw"]
+            assert r1["odds_ms0"] < r0["odds_ms0"]
+
+        req_p2 = urllib.request.Request(
+            f"{base}/v1/predict",
+            data=json.dumps(
+                {"home": "Galatasaray", "away": "Fenerbahce", "league_code": "T1", "draw_margin": 0.40, "allow_fetch": False}
+            ).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req_p2) as r:
+            p2_json = json.loads(r.read().decode("utf-8"))
+            r2 = p2_json["models"]["kitsune-rich-v1"]
+            assert abs(r2["p_home"] + r2["p_draw"] + r2["p_away"] - 1.0) < 1e-3
+            assert r2["p_draw"] > r1["p_draw"]
+            assert r2["balanced_pick"] == "D"
 
         req_c = urllib.request.Request(
             f"{base}/v1/chat/completions",

@@ -162,13 +162,27 @@ class KitsuneAPIService:
         print(f"Modeller egitildi ve kaydedildi ({len(train_ds)} mac, {time.time() - t0:.1f} sn) -> {bundle_path}")
 
     def _model_output(self, probs_adh: np.ndarray, draw_margin: float) -> dict[str, Any]:
-        pa, pd_, ph = float(probs_adh[0]), float(probs_adh[1]), float(probs_adh[2])
+        raw_pa, raw_pd, raw_ph = float(probs_adh[0]), float(probs_adh[1]), float(probs_adh[2])
         argmax_pick = CLASSES[int(np.argmax(probs_adh))]
-        balanced_pick = "D" if (abs(ph - pa) <= draw_margin and pd_ >= 0.265) else argmax_pick
+        dm = max(0.0, min(float(draw_margin), 0.50))
+        w_a = raw_pa
+        w_d = raw_pd * float(np.exp(dm * 3.5))
+        w_h = raw_ph
+        total = max(w_a + w_d + w_h, 1e-12)
+        pa, pd_, ph = w_a / total, w_d / total, w_h / total
+        balanced_pick = (
+            "D"
+            if (pd_ >= max(ph, pa) - dm or (abs(ph - pa) <= dm and pd_ >= 0.22))
+            else CLASSES[int(np.argmax([pa, pd_, ph]))]
+        )
         return {
             "p_home": round(ph, 4),
             "p_draw": round(pd_, 4),
             "p_away": round(pa, 4),
+            "raw_p_home": round(raw_ph, 4),
+            "raw_p_draw": round(raw_pd, 4),
+            "raw_p_away": round(raw_pa, 4),
+            "draw_margin": round(dm, 4),
             "odds_ms1": round(1.0 / max(ph, 1e-6), 2),
             "odds_ms0": round(1.0 / max(pd_, 1e-6), 2),
             "odds_ms2": round(1.0 / max(pa, 1e-6), 2),
@@ -375,153 +389,110 @@ WEB_UI_HTML = """<!DOCTYPE html>
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Kitsune 1X2 — Maç Tahmin & OpenAI API</title>
+  <title>Kitsune — Maç tahmini</title>
   <style>
-    :root {
-      --bg: #0b1020;
-      --panel: #131a2e;
-      --panel-2: #1a2340;
-      --border: #2a3558;
-      --text: #e6ecff;
-      --muted: #98a6cc;
-      --accent: #3b82f6;
-      --home: #10b981;
-      --draw: #f59e0b;
-      --away: #ec4899;
-      --danger: #ef4444;
-    }
-    * { box-sizing: border-box; }
-    body {
-      margin: 0;
-      font-family: Inter, system-ui, -apple-system, sans-serif;
-      background: radial-gradient(circle at top right, #17213e, var(--bg) 60%);
-      color: var(--text);
-      min-height: 100vh;
-    }
-    .wrap { max-width: 1120px; margin: 0 auto; padding: 24px 18px 48px; }
-    header {
-      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
-      gap: 12px; margin-bottom: 20px; padding-bottom: 16px; border-bottom: 1px solid var(--border);
-    }
-    h1 { margin: 0; font-size: 1.5rem; letter-spacing: -0.02em; }
-    .sub { color: var(--muted); font-size: 0.9rem; margin-top: 4px; }
-    .badge {
-      background: var(--panel-2); border: 1px solid var(--border);
-      padding: 6px 12px; border-radius: 999px; font-size: 0.82rem; color: var(--muted);
-    }
-    .tabs { display: flex; gap: 8px; margin-bottom: 18px; }
-    .tab-btn {
-      background: var(--panel); color: var(--muted); border: 1px solid var(--border);
-      padding: 10px 16px; border-radius: 10px; cursor: pointer; font-weight: 600;
-    }
-    .tab-btn.active { background: var(--accent); color: #fff; border-color: var(--accent); }
-    .card {
-      background: var(--panel); border: 1px solid var(--border); border-radius: 14px;
-      padding: 20px; margin-bottom: 18px;
-    }
-    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px; }
-    label { display: block; font-size: 0.82rem; color: var(--muted); margin-bottom: 6px; font-weight: 500; }
-    input, select, textarea {
-      width: 100%; background: var(--panel-2); color: var(--text);
-      border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; font-size: 0.95rem;
-    }
-    input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); border-color: transparent; }
-    .btn {
-      background: var(--accent); color: #fff; border: none; border-radius: 10px;
-      padding: 12px 20px; font-weight: 700; font-size: 0.95rem; cursor: pointer;
-    }
-    .btn:disabled { opacity: 0.6; cursor: wait; }
-    .btn-row { display: flex; gap: 10px; align-items: center; margin-top: 16px; flex-wrap: wrap; }
-    .prob-bar {
-      display: flex; height: 34px; border-radius: 10px; overflow: hidden;
-      margin: 14px 0; border: 1px solid var(--border); font-weight: 700; font-size: 0.85rem;
-    }
-    .seg-h { background: var(--home); color: #052e1e; display: flex; align-items: center; justify-content: center; }
-    .seg-d { background: var(--draw); color: #3d2200; display: flex; align-items: center; justify-content: center; }
-    .seg-a { background: var(--away); color: #3f0622; display: flex; align-items: center; justify-content: center; }
-    .odds-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 14px 0; }
-    .odd-box {
-      background: var(--panel-2); border: 1px solid var(--border); border-radius: 10px;
-      padding: 14px; text-align: center;
-    }
-    .odd-title { color: var(--muted); font-size: 0.82rem; }
-    .odd-val { font-size: 1.6rem; font-weight: 800; margin: 4px 0; }
-    .odd-prob { font-size: 0.85rem; color: var(--muted); }
-    .stats-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; margin-top: 14px; }
-    .stat-item { background: var(--panel-2); border-radius: 8px; padding: 10px 12px; border: 1px solid var(--border); }
-    .stat-k { font-size: 0.78rem; color: var(--muted); }
-    .stat-v { font-size: 1.05rem; font-weight: 700; margin-top: 2px; }
-    .err { color: #fecaca; background: rgba(239, 68, 68, 0.16); border: 1px solid var(--danger); padding: 10px 14px; border-radius: 8px; margin-top: 12px; }
-    .hidden { display: none; }
-    .chat-log {
-      background: var(--bg); border: 1px solid var(--border); border-radius: 10px;
-      padding: 14px; min-height: 200px; max-height: 420px; overflow-y: auto; margin-bottom: 12px;
-      white-space: pre-wrap; line-height: 1.5; font-size: 0.92rem;
-    }
-    pre {
-      background: var(--bg); border: 1px solid var(--border); border-radius: 10px;
-      padding: 12px; overflow-x: auto; font-size: 0.83rem; color: #c7d2fe;
-    }
-    .pill {
-      display: inline-block; padding: 4px 10px; border-radius: 999px; font-size: 0.82rem; font-weight: 700;
-      background: rgba(59, 130, 246, 0.2); border: 1px solid var(--accent); margin-right: 8px;
-    }
+    :root { color-scheme: dark; --bg:#0c1110; --panel:#151d1a; --field:#1d2924; --border:#304137; --text:#eff6ee; --muted:#a5b7aa; --accent:#c4ef75; --home:#8ddfae; --draw:#f4cf79; --away:#9fbaf5; --danger:#f49b91; }
+    * { box-sizing:border-box; }
+    body { margin:0; min-height:100vh; background:radial-gradient(ellipse at 85% 0%,#243a29 0,transparent 40%),var(--bg); color:var(--text); font-family:system-ui,-apple-system,sans-serif; line-height:1.5; }
+    .wrap { max-width:1100px; margin:auto; padding:28px 24px 64px; }
+    header { display:flex; align-items:center; justify-content:space-between; gap:16px; padding-bottom:24px; border-bottom:1px solid var(--border); }
+    .brand { display:flex; align-items:center; gap:12px; font-size:1.1rem; font-weight:800; letter-spacing:.08em; }
+    .brand-mark { display:grid; place-items:center; width:38px; height:38px; border-radius:12px; color:#192719; background:var(--accent); font-size:1.2rem; }
+    .badge { color:var(--muted); font-size:.8rem; border:1px solid var(--border); background:var(--panel); border-radius:999px; padding:7px 12px; }
+    .intro { padding:42px 0 26px; max-width:660px; }
+    .eyebrow { color:var(--accent); font-size:.75rem; font-weight:800; letter-spacing:.13em; text-transform:uppercase; }
+    h1 { margin:8px 0; font-size:clamp(2rem,5vw,3.2rem); letter-spacing:-.045em; line-height:1.1; }
+    .sub, .hint { color:var(--muted); }
+    .sub { margin-top:5px; font-size:.9rem; }
+    .intro p { margin:10px 0 0; color:var(--muted); }
+    .card { background:var(--panel); border:1px solid var(--border); border-radius:18px; padding:24px; margin-bottom:18px; }
+    .section-head { display:flex; justify-content:space-between; gap:12px; align-items:baseline; margin-bottom:20px; }
+    h2 { margin:0; font-size:1.15rem; letter-spacing:-.02em; }
+    .section-head span, .hint { font-size:.82rem; }
+    .grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:18px; }
+    .full { grid-column:1 / -1; }
+    label { display:block; margin-bottom:7px; font-size:.85rem; font-weight:650; }
+    input, select { width:100%; min-height:48px; background:var(--field); color:var(--text); border:1px solid var(--border); border-radius:10px; padding:10px 13px; font:inherit; }
+    input:focus, select:focus, button:focus-visible, summary:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+    input[type=range] { min-height:0; padding:0; accent-color:var(--accent); }
+    .hint { margin:6px 0 0; }
+    details { border-top:1px solid var(--border); margin-top:24px; padding-top:18px; }
+    summary { cursor:pointer; font-weight:700; }
+    details .grid { margin-top:18px; }
+    .range-heading { display:flex; justify-content:space-between; gap:8px; }
+    .range-heading output { color:var(--accent); font-variant-numeric:tabular-nums; }
+    .btn-row { display:flex; align-items:center; gap:16px; margin-top:24px; }
+    .btn { background:var(--accent); color:#162313; border:0; border-radius:10px; padding:13px 22px; font:inherit; font-weight:800; cursor:pointer; }
+    .btn:hover { background:#d5fa94; }
+    .btn:disabled { opacity:.6; cursor:wait; }
+    .result-heading { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; }
+    .prob-bar { display:flex; height:12px; border-radius:99px; overflow:hidden; margin:22px 0 14px; }
+    .seg-h { background:var(--home); } .seg-d { background:var(--draw); } .seg-a { background:var(--away); }
+    .odds-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; margin:14px 0; }
+    .odd-box, .stat-item { background:var(--field); border:1px solid var(--border); border-radius:10px; padding:14px; }
+    .odd-title, .odd-prob, .stat-k { color:var(--muted); font-size:.8rem; }
+    .odd-val { font-size:1.65rem; font-weight:800; margin:4px 0; }
+    .stats-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(145px,1fr)); gap:10px; margin-top:18px; }
+    .stat-v { font-weight:700; margin-top:3px; }
+    .pill { display:inline-block; padding:5px 10px; border-radius:999px; font-size:.78rem; font-weight:700; background:#2a3d2d; color:var(--accent); margin:3px; }
+    .err { color:#ffccc5; background:#462723; border:1px solid var(--danger); padding:12px 14px; border-radius:10px; margin-top:16px; }
+    .hidden { display:none; }
+    @media (max-width:600px) { .wrap { padding:20px 16px 40px; } header { align-items:flex-start; } .badge { max-width:170px; } .intro { padding:32px 0 22px; } .card { padding:18px; } .grid { grid-template-columns:1fr; } .full { grid-column:auto; } .section-head { display:block; } .btn-row { align-items:stretch; flex-direction:column; } .odds-grid { gap:6px; } .odd-box { padding:10px; } .odd-val { font-size:1.3rem; } }
   </style>
 </head>
 <body>
   <div class="wrap">
     <header>
-      <div>
-        <h1>Kitsune — Maç Öncesi 1X2 Tahmin & OpenAI API</h1>
-        <div class="sub">Zaman kesimli (leak-free) LightGBM + Ligler Arası Elo Tahmin Motoru</div>
-      </div>
-      <div id="statusBadge" class="badge">Yükleniyor...</div>
+      <div class="brand"><span class="brand-mark">K</span> KITSUNE</div>
+      <div id="statusBadge" class="badge" role="status">Veriler yükleniyor…</div>
     </header>
-
-    <div class="tabs">
-      <button class="tab-btn active" onclick="switchTab('predict', this)">Maç Tahmin Paneli</button>
-      <button class="tab-btn" onclick="switchTab('chat', this)">OpenAI Chat / API Testi</button>
+    <div class="intro">
+      <div class="eyebrow">Maç öncesi analiz · 1X2</div>
+      <h1>Maçı seç, tahmini gör.</h1>
+      <p>Takımları ve maç zamanını belirle; modelin olasılıklarını, adil oranlarını ve öne çıkan verileri incele.</p>
     </div>
-
-    <section id="tab-predict">
+    <main>
       <div class="card">
+        <div class="section-head"><h2>Maç bilgileri</h2><span class="sub">Tahmin için bilgileri doldur</span></div>
         <div class="grid">
-          <div>
-            <label for="leagueSel">Müsabaka / Lig</label>
+          <div class="full">
+            <label for="leagueSel">Müsabaka / lig</label>
             <select id="leagueSel" onchange="filterTeams()"></select>
+            <p class="hint">Avrupa kupaları veya farklı liglerden takımlar için UEFA seçin.</p>
           </div>
           <div>
-            <label for="homeInput">Ev Sahibi Takım</label>
-            <input id="homeInput" list="homeList" placeholder="Örn: Galatasaray veya T1:galatasaray" value="T1:galatasaray" />
+            <label for="homeInput">Ev sahibi</label>
+            <input id="homeInput" list="homeList" autocomplete="off" placeholder="Takım adı ara…" />
             <datalist id="homeList"></datalist>
           </div>
           <div>
-            <label for="awayInput">Deplasman Takımı</label>
-            <input id="awayInput" list="awayList" placeholder="Örn: Aston Villa veya E0:aston_villa" value="E0:aston_villa" />
+            <label for="awayInput">Deplasman</label>
+            <input id="awayInput" list="awayList" autocomplete="off" placeholder="Takım adı ara…" />
             <datalist id="awayList"></datalist>
           </div>
-          <div>
-            <label for="kickoffInput">Maç Tarihi / Saati (UTC)</label>
+          <div class="full">
+            <label for="kickoffInput">Maç tarihi ve saati <span class="hint">(UTC)</span></label>
             <input id="kickoffInput" type="datetime-local" />
-          </div>
-          <div>
-            <label for="horizonSel">Kesim Ufku</label>
-            <select id="horizonSel">
-              <option value="T-45m" selected>T-45m (Maça 45 dk kala)</option>
-              <option value="T-24h">T-24h (Maça 24 saat kala)</option>
-            </select>
-          </div>
-          <div>
-            <label for="drawMargin">Beraberlik Duyarlılığı: <span id="drawMarginVal">0.05</span></label>
-            <input id="drawMargin" type="range" min="0" max="0.15" step="0.01" value="0.05"
-              oninput="document.getElementById('drawMarginVal').textContent=this.value" />
+            <p class="hint">Saati UTC olarak girin; Türkiye saati UTC'den 3 saat ileridedir.</p>
           </div>
         </div>
-        <div class="btn-row">
-          <button id="predictBtn" class="btn" onclick="runPredict()">Tahmin Et</button>
-          <span style="color:var(--muted); font-size:0.85rem;">Not: Veride olmayan lig/takım verilirse kesim öncesi otomatik kontrol edilir.</span>
-        </div>
-        <div id="predictErr" class="err hidden"></div>
+        <details>
+          <summary>Gelişmiş ayarlar</summary>
+          <div class="grid">
+            <div>
+              <label for="horizonSel">Tahmin zamanı</label>
+              <select id="horizonSel"><option value="T-45m">Maçtan 45 dakika önce</option><option value="T-24h">Maçtan 24 saat önce</option></select>
+              <p class="hint">Modelin hangi zamana kadar bilinen verileri kullanacağını belirler.</p>
+            </div>
+            <div>
+              <div class="range-heading"><label for="drawMargin">Beraberlik duyarlılığı</label><output id="drawMarginVal" for="drawMargin">0.05</output></div>
+              <input id="drawMargin" type="range" min="0" max="0.40" step="0.01" value="0.05" oninput="onDrawMarginChange(this.value)" />
+              <p class="hint">Beraberlik olasılığını ve dengeli seçim toleransını artırır. 0.00 = ham model çıktısı, varsayılan: 0.05.</p>
+            </div>
+          </div>
+        </details>
+        <div class="btn-row"><button id="predictBtn" class="btn" onclick="runPredict()">Tahmini oluştur →</button><span class="hint">Olasılıklar maç öncesi verilere dayanır.</span></div>
+        <div id="predictErr" class="err hidden" role="alert"></div>
       </div>
 
       <div id="resultCard" class="card hidden">
@@ -562,63 +533,54 @@ WEB_UI_HTML = """<!DOCTYPE html>
 
         <div class="stats-grid" id="statsGrid"></div>
       </div>
-    </section>
+    </main>
 
-    <section id="tab-chat" class="hidden">
-      <div class="card">
-        <div class="grid" style="margin-bottom:12px;">
-          <div>
-            <label for="chatModel">OpenAI Model ID</label>
-            <select id="chatModel">
-              <option value="kitsune-rich-v1">kitsune-rich-v1 (LightGBM + Tüm Özellikler)</option>
-              <option value="kitsune-elo-v1">kitsune-elo-v1 (Ligler Arası Elo)</option>
-            </select>
-          </div>
-          <div>
-            <label for="chatInput">Maç Sorgusu (Serbest Metin veya JSON)</label>
-            <input id="chatInput" value="Galatasaray vs Aston Villa 2026-11-24" placeholder="Örn: Real Madrid vs Inter" />
-          </div>
-        </div>
-        <button id="chatBtn" class="btn" onclick="runChat()">/v1/chat/completions İsteği Gönder</button>
-        <div id="chatErr" class="err hidden"></div>
-        <div id="chatLog" class="chat-log" style="margin-top:14px;">Henüz sorgu gönderilmedi.</div>
-      </div>
-
-      <div class="card">
-        <h3 style="margin-top:0;">OpenAI SDK & cURL Kullanım Örneği</h3>
-        <pre id="apiSnippet"></pre>
-      </div>
-    </section>
   </div>
 
   <script>
     let allTeams = [];
-    function switchTab(name, btn) {
-      document.getElementById('tab-predict').classList.toggle('hidden', name !== 'predict');
-      document.getElementById('tab-chat').classList.toggle('hidden', name !== 'chat');
-      document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
-      btn.classList.add('active');
+    let lastPredictionData = null;
+
+    function pickLabel(code) {
+      return { H: 'Ev Sahibi (MS1)', D: 'Beraberlik (MS0)', A: 'Deplasman (MS2)' }[code] || code;
+    }
+
+    function applyDrawMargin(modelOut, dmRaw) {
+      const dm = Math.max(0, Math.min(Number(dmRaw) || 0, 0.50));
+      const rawH = modelOut.raw_p_home ?? modelOut.p_home;
+      const rawD = modelOut.raw_p_draw ?? modelOut.p_draw;
+      const rawA = modelOut.raw_p_away ?? modelOut.p_away;
+      const wD = rawD * Math.exp(dm * 3.5);
+      const total = Math.max(rawH + wD + rawA, 1e-12);
+      const ph = rawH / total, pd = wD / total, pa = rawA / total;
+      let balanced = modelOut.argmax_pick;
+      if (pd >= Math.max(ph, pa) - dm || (Math.abs(ph - pa) <= dm && pd >= 0.22)) {
+        balanced = 'D';
+      } else {
+        balanced = ph >= pd && ph >= pa ? 'H' : (pa >= pd && pa >= ph ? 'A' : 'D');
+      }
+      return {
+        p_home: ph,
+        p_draw: pd,
+        p_away: pa,
+        odds_ms1: 1.0 / Math.max(ph, 1e-6),
+        odds_ms0: 1.0 / Math.max(pd, 1e-6),
+        odds_ms2: 1.0 / Math.max(pa, 1e-6),
+        argmax_label: modelOut.argmax_label,
+        balanced_label: pickLabel(balanced),
+      };
+    }
+
+    function onDrawMarginChange(val) {
+      const num = Number.parseFloat(val) || 0;
+      document.getElementById('drawMarginVal').textContent = num.toFixed(2);
+      if (lastPredictionData) renderPrediction(lastPredictionData, num);
     }
 
     async function initApp() {
       const tomorrow = new Date(Date.now() + 24 * 3600 * 1000);
       document.getElementById('kickoffInput').value = tomorrow.toISOString().slice(0, 16);
-      const origin = window.location.origin;
-      document.getElementById('apiSnippet').textContent =
-`# cURL ile OpenAI uyumlu istek:
-curl -s ${origin}/v1/chat/completions \\
-  -H "Content-Type: application/json" \\
-  -d '{"model":"kitsune-rich-v1","messages":[{"role":"user","content":"Galatasaray vs Aston Villa 2026-11-24"}]}'
-
-# Python openai paketi ile:
-from openai import OpenAI
-client = OpenAI(base_url="${origin}/v1", api_key="kitsune-local")
-resp = client.chat.completions.create(
-    model="kitsune-rich-v1",
-    messages=[{"role": "user", "content": "Real Madrid vs Barcelona"}],
-)
-print(resp.choices[0].message.content)`;
-
+      try {
       const [hRes, tRes] = await Promise.all([fetch('/health'), fetch('/v1/teams')]);
       const health = await hRes.json();
       const tData = await tRes.json();
@@ -634,6 +596,12 @@ print(resp.choices[0].message.content)`;
         if (code !== 'UEFA') sel.add(new Option(`${code} — ${name}`, code));
       }
       filterTeams();
+      } catch (e) {
+        document.getElementById('statusBadge').textContent = 'Veriler yüklenemedi';
+        const err = document.getElementById('predictErr');
+        err.textContent = 'Takım verileri yüklenemedi. Sunucuyu kontrol edip sayfayı yenileyin.';
+        err.classList.remove('hidden');
+      }
     }
 
     function filterTeams() {
@@ -641,22 +609,33 @@ print(resp.choices[0].message.content)`;
       const list = (lg === 'UEFA' || lg === 'UCL' || lg === 'UEL' || lg === 'UECL')
         ? allTeams
         : allTeams.filter(t => t.league === lg);
-      const opts = list.map(t => `<option value="${t.team_id}">${t.label}</option>`).join('');
-      document.getElementById('homeList').innerHTML = opts;
-      document.getElementById('awayList').innerHTML = opts;
+      for (const id of ['homeList', 'awayList']) {
+        const datalist = document.getElementById(id);
+        datalist.replaceChildren(...list.map(t => new Option(t.label, t.label)));
+      }
+    }
+
+    function teamValue(id) {
+      const value = document.getElementById(id).value.trim();
+      return allTeams.find(t => t.label === value)?.team_id || value;
     }
 
     async function runPredict() {
       const btn = document.getElementById('predictBtn');
       const errBox = document.getElementById('predictErr');
       errBox.classList.add('hidden');
+      document.getElementById('resultCard').classList.add('hidden');
       btn.disabled = true;
       try {
+        const home = teamValue('homeInput'), away = teamValue('awayInput');
+        if (!home || !away) throw new Error('Lütfen iki takımı da seçin.');
+        if (home.toLocaleLowerCase('tr-TR') === away.toLocaleLowerCase('tr-TR')) throw new Error('Ev sahibi ve deplasman takımları farklı olmalı.');
         const koRaw = document.getElementById('kickoffInput').value;
+        if (!koRaw) throw new Error('Lütfen maç tarihini ve saatini girin.');
         const koIso = koRaw ? (koRaw + ':00Z') : null;
         const body = {
-          home: document.getElementById('homeInput').value.trim(),
-          away: document.getElementById('awayInput').value.trim(),
+          home,
+          away,
           league_code: document.getElementById('leagueSel').value,
           kickoff_utc: koIso,
           horizon: document.getElementById('horizonSel').value,
@@ -676,10 +655,12 @@ print(resp.choices[0].message.content)`;
       }
     }
 
-    function renderPrediction(data) {
+    function renderPrediction(data, overrideDm = null) {
+      lastPredictionData = data;
+      const dm = overrideDm !== null ? overrideDm : (Number.parseFloat(document.getElementById('drawMargin').value) || 0);
       const m = data.match_info;
-      const r = data.models['kitsune-rich-v1'];
-      const el = data.models['kitsune-elo-v1'];
+      const r = applyDrawMargin(data.models['kitsune-rich-v1'], dm);
+      const el = applyDrawMargin(data.models['kitsune-elo-v1'], dm);
       const kf = data.key_features;
       document.getElementById('resultCard').classList.remove('hidden');
       document.getElementById('resTitle').textContent = `${m.home_label} vs ${m.away_label}`;
@@ -690,9 +671,9 @@ print(resp.choices[0].message.content)`;
 
       const ph = (r.p_home * 100).toFixed(1), pd = (r.p_draw * 100).toFixed(1), pa = (r.p_away * 100).toFixed(1);
       const bH = document.getElementById('barH'), bD = document.getElementById('barD'), bA = document.getElementById('barA');
-      bH.style.width = ph + '%'; bH.textContent = `MS1 %${ph}`;
-      bD.style.width = pd + '%'; bD.textContent = `MS0 %${pd}`;
-      bA.style.width = pa + '%'; bA.textContent = `MS2 %${pa}`;
+      bH.style.width = ph + '%';
+      bD.style.width = pd + '%';
+      bA.style.width = pa + '%';
 
       document.getElementById('oddH').textContent = r.odds_ms1.toFixed(2);
       document.getElementById('oddD').textContent = r.odds_ms0.toFixed(2);
@@ -714,31 +695,6 @@ print(resp.choices[0].message.content)`;
       ).join('');
     }
 
-    async function runChat() {
-      const btn = document.getElementById('chatBtn');
-      const errBox = document.getElementById('chatErr');
-      const log = document.getElementById('chatLog');
-      errBox.classList.add('hidden');
-      btn.disabled = true;
-      try {
-        const res = await fetch('/v1/chat/completions', {
-          method: 'POST',
-          headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify({
-            model: document.getElementById('chatModel').value,
-            messages: [{role: 'user', content: document.getElementById('chatInput').value}],
-          }),
-        });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error?.message || 'API hatası');
-        log.textContent = data.choices?.[0]?.message?.content || JSON.stringify(data, null, 2);
-      } catch (e) {
-        errBox.textContent = e.message;
-        errBox.classList.remove('hidden');
-      } finally {
-        btn.disabled = false;
-      }
-    }
     initApp();
   </script>
 </body>
