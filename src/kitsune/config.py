@@ -61,6 +61,12 @@ LEAGUE_BASE_ELO: dict[str, float] = {
     "T2": 1340.0,
     "CUP": 1450.0,
     "INTL": 1500.0,
+    "AUT": 1450.0,
+    "NOR": 1450.0,
+    "UKR": 1480.0,
+    "CZE": 1480.0,
+    "SVK": 1380.0,
+    "AZE": 1350.0,
 }
 
 # GitHub footballcsv/cache.footballdata ayna dosya eslemesi
@@ -81,6 +87,7 @@ FOOTBALLCSV_MIRROR_MAP: dict[str, str] = {
     "B1": "be.1.csv",
     "SC0": "sco.1.csv",
     "G1": "gr.1.csv",
+    "AUT": "at.1.csv",
 }
 
 # Yukselme gecmisi ve oyuncu yuku icin destek yarismalari

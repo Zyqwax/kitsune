@@ -16,6 +16,7 @@ from kitsune.config import FOOTBALLCSV_MIRROR_MAP
 from kitsune.data.ingestion import (
     _canonical_team_id,
     convert_footballcsv_mirror_df,
+    convert_xgabora_matches_df,
     ingest_combined_maclar_csv,
     ingest_football_data_csv,
     normalize_season_label,
@@ -107,49 +108,68 @@ class EloAndFormResolver:
         league_code: str,
         cutoff_at: pd.Timestamp,
     ) -> tuple[pd.DataFrame, pd.DataFrame]:
-        mirror_file = FOOTBALLCSV_MIRROR_MAP.get(league_code)
-        if mirror_file is None:
-            return pd.DataFrame(), pd.DataFrame()
-
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         fx_parts, tm_parts = [], []
-        for code in _prior_season_codes(cutoff_at, count=2):
-            szn_label = normalize_season_label(code)
-            szn_dir = szn_label.replace("/", "-")
-            if szn_dir > "2023-24":
-                continue
-            cache_file = self.cache_dir / f"mirror_{league_code}_{code}.csv"
-            payload: bytes | None = None
-            if cache_file.exists():
-                payload = cache_file.read_bytes()
-            else:
-                url = MIRROR_URL_TEMPLATE.format(szn_dir=szn_dir, fname=mirror_file)
-                try:
-                    req = urllib.request.Request(url, headers={"User-Agent": "kitsune-resolver/1.0"})
-                    with urllib.request.urlopen(req, timeout=15) as resp:
-                        payload = resp.read()
-                    cache_file.write_bytes(payload)
-                except Exception:
-                    payload = None
-            if payload is None:
-                continue
+
+        xg_cache = self.cache_dir / "xgabora_Matches.csv"
+        if xg_cache.exists():
             try:
-                raw_df = pd.read_csv(io.StringIO(payload.decode("utf-8", errors="replace")))
+                raw_xg = pd.read_csv(xg_cache, low_memory=False)
+                sub_xg = raw_xg[raw_xg["Division"].astype(str).str.strip() == league_code]
+                if not sub_xg.empty:
+                    conv_xg = convert_xgabora_matches_df(
+                        sub_xg, leagues=[league_code], start_year=max(2000, cutoff_at.year - 4), end_year=cutoff_at.year
+                    )
+                    for szn, grp in conv_xg.groupby("Sezon", sort=True):
+                        ing_xg = ingest_football_data_csv(
+                            grp, league_code=league_code, season=str(szn), source_name="xgabora_resolver_cache"
+                        )
+                        if not ing_xg["fixture_version"].empty:
+                            fx_parts.append(ing_xg["fixture_version"])
+                        if not ing_xg["team_match"].empty:
+                            tm_parts.append(ing_xg["team_match"])
             except Exception:
-                continue
-            converted = convert_footballcsv_mirror_df(raw_df, league_code=league_code, season_code=code)
-            if converted.empty:
-                continue
-            ing = ingest_football_data_csv(
-                converted,
-                league_code=league_code,
-                season=szn_label,
-                source_name="footballcsv_resolver_cache",
-            )
-            if not ing["fixture_version"].empty:
-                fx_parts.append(ing["fixture_version"])
-            if not ing["team_match"].empty:
-                tm_parts.append(ing["team_match"])
+                pass
+
+        mirror_file = FOOTBALLCSV_MIRROR_MAP.get(league_code)
+        if mirror_file is not None and not fx_parts:
+            for code in _prior_season_codes(cutoff_at, count=2):
+                szn_label = normalize_season_label(code)
+                szn_dir = szn_label.replace("/", "-")
+                if szn_dir > "2023-24":
+                    continue
+                cache_file = self.cache_dir / f"mirror_{league_code}_{code}.csv"
+                payload: bytes | None = None
+                if cache_file.exists():
+                    payload = cache_file.read_bytes()
+                else:
+                    url = MIRROR_URL_TEMPLATE.format(szn_dir=szn_dir, fname=mirror_file)
+                    try:
+                        req = urllib.request.Request(url, headers={"User-Agent": "kitsune-resolver/1.0"})
+                        with urllib.request.urlopen(req, timeout=15) as resp:
+                            payload = resp.read()
+                        cache_file.write_bytes(payload)
+                    except Exception:
+                        payload = None
+                if payload is None:
+                    continue
+                try:
+                    raw_df = pd.read_csv(io.StringIO(payload.decode("utf-8", errors="replace")))
+                except Exception:
+                    continue
+                converted = convert_footballcsv_mirror_df(raw_df, league_code=league_code, season_code=code)
+                if converted.empty:
+                    continue
+                ing = ingest_football_data_csv(
+                    converted,
+                    league_code=league_code,
+                    season=szn_label,
+                    source_name="footballcsv_resolver_cache",
+                )
+                if not ing["fixture_version"].empty:
+                    fx_parts.append(ing["fixture_version"])
+                if not ing["team_match"].empty:
+                    tm_parts.append(ing["team_match"])
 
         fx_out = pd.concat(fx_parts, ignore_index=True) if fx_parts else pd.DataFrame()
         tm_out = pd.concat(tm_parts, ignore_index=True) if tm_parts else pd.DataFrame()
@@ -186,7 +206,11 @@ class EloAndFormResolver:
             for tid in (home_id, away_id):
                 n_prior = int((tm_hist["team_id"].astype(str) == tid).sum()) if not tm_hist.empty else 0
                 t_lg = tid.split(":", 1)[0]
-                if n_prior < min_matches and t_lg in FOOTBALLCSV_MIRROR_MAP and t_lg not in fetched_leagues:
+                if (
+                    n_prior < min_matches
+                    and (t_lg in FOOTBALLCSV_MIRROR_MAP or (self.cache_dir / "xgabora_Matches.csv").exists())
+                    and t_lg not in fetched_leagues
+                ):
                     _, tm_new = self._fetch_league_history_as_of(t_lg, cutoff_ts)
                     if not tm_new.empty:
                         fin_n = ensure_utc_series(tm_new["match_finished_at"])
