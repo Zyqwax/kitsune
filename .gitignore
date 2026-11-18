@@ -1,0 +1,58 @@
+# Virtual environments
+.venv/
+venv/
+ENV/
+env/
+
+# Python cache & packaging artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+src/*.egg-info/
+.eggs/
+build/
+dist/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.cache/
+
+# Secrets & environment variables
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+secrets.*
+
+# Raw/large datasets, databases & experiment outputs
+/data/
+/artifacts/
+/out/
+*.csv
+*.parquet
+*.duckdb
+*.duckdb.wal
+*.db
+*.sqlite
+*.sqlite3
+
+# Model checkpoints & serialized weights
+/models/
+/checkpoints/
+*.pkl
+*.joblib
+*.pt
+*.pth
+*.onnx
+*.lgb
+*.txt.model
+*.bin
+*.h5
+
+# OS & IDE files
+.DS_Store
+.idea/
+.vscode/
+*.swp
