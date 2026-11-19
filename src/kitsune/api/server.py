@@ -120,9 +120,19 @@ class KitsuneAPIService:
     _team_counts: dict[str, int] = field(default_factory=dict, init=False, repr=False)
     _lock: threading.Lock = field(default_factory=threading.Lock, init=False, repr=False)
     _ready_event: threading.Event = field(default_factory=threading.Event, init=False, repr=False)
+    _init_error: str | None = field(default=None, init=False, repr=False)
 
     def initialize(self) -> None:
         """Veri deposunu yukler, Elo onbellegini hazirlar ve modelleri yukler/egitir."""
+        try:
+            self._initialize_impl()
+        except Exception as exc:
+            self._init_error = str(exc)
+            print(f"KitsuneAPIService initialize hatasi: {exc}")
+        finally:
+            self._ready_event.set()
+
+    def _initialize_impl(self) -> None:
         if self.resolver is None:
             self.resolver = EloAndFormResolver(
                 parquet_dir=self.data_dir / "parquet_lake",
@@ -326,6 +336,8 @@ class KitsuneAPIService:
         """Tek mac icin olasilik, adil oran, Elo, form ve mac gunu kadro ozelliklerini dondurur."""
         if not self._ready_event.is_set():
             self._ready_event.wait(timeout=60.0)
+        if self._init_error:
+            raise RuntimeError(f"Sunucu baslatma hatasi: {self._init_error}")
         if self.resolver is None or self.rich_model is None or self.elo_model is None:
             raise RuntimeError("KitsuneAPIService henuz baslatilmadi (initialize() cagrilmali).")
 
@@ -1144,6 +1156,15 @@ WEB_UI_HTML = """<!DOCTYPE html>
       return fetch(url, { ...opts, headers });
     }
 
+    async function parseJsonSafe(res) {
+      const text = await res.text();
+      try {
+        return JSON.parse(text);
+      } catch (e) {
+        throw new Error(`Sunucu geçici yanıt veremedi (HTTP ${res.status}). Sayfayı yenileyip tekrar deneyin.`);
+      }
+    }
+
     function esc(s) {
       return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
     }
@@ -1375,7 +1396,7 @@ WEB_UI_HTML = """<!DOCTYPE html>
       box.innerHTML = '<div class="fx-empty">Fikstürler yükleniyor…</div>';
       try {
         const res = await apiFetch(`/v1/fixtures?league=${encodeURIComponent(lg)}&q=${encodeURIComponent(q)}`);
-        const data = await res.json();
+        const data = await parseJsonSafe(res);
         if (!res.ok) throw new Error(data.error?.message || 'Fikstür alınamadı');
         currentFixtures = data.fixtures || [];
         renderFixtures(currentFixtures);
@@ -1529,7 +1550,7 @@ WEB_UI_HTML = """<!DOCTYPE html>
         const res = await apiFetch('/v1/predict', {
           method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body),
         });
-        const data = await res.json();
+        const data = await parseJsonSafe(res);
         if (!res.ok) throw new Error(data.error?.message || 'Tahmin hatası');
         if (data.quota) updateQuotaUI(data.quota);
         if (data.history_id) activeHistoryId = data.history_id;
@@ -1838,10 +1859,12 @@ def create_http_server(service: KitsuneAPIService, host: str = "127.0.0.1", port
 
             if path == "/health":
                 ready = service._ready_event.is_set()
+                status_str = "error" if service._init_error else ("ok" if ready else "initializing")
                 self._send_json(
                     HTTPStatus.OK,
                     {
-                        "status": "ok" if ready else "initializing",
+                        "status": status_str,
+                        "error": service._init_error,
                         "total_matches": service.total_matches,
                         "total_teams": len(service.teams),
                         "models": [m["id"] for m in AVAILABLE_MODELS],
@@ -1931,15 +1954,21 @@ def create_http_server(service: KitsuneAPIService, host: str = "127.0.0.1", port
                 return
 
             if path == "/v1/auth/status":
-                store = self._ensure_auth_store()
-                actor = self._get_actor()
-                self._send_json(HTTPStatus.OK, {**actor, "history": store.list_history(actor)})
+                try:
+                    store = self._ensure_auth_store()
+                    actor = self._get_actor()
+                    self._send_json(HTTPStatus.OK, {**actor, "history": store.list_history(actor)})
+                except Exception as exc:
+                    self._send_error_json(HTTPStatus.INTERNAL_SERVER_ERROR, str(exc), "internal_error")
                 return
 
             if path == "/v1/history":
-                store = self._ensure_auth_store()
-                actor = self._get_actor()
-                self._send_json(HTTPStatus.OK, {"history": store.list_history(actor)})
+                try:
+                    store = self._ensure_auth_store()
+                    actor = self._get_actor()
+                    self._send_json(HTTPStatus.OK, {"history": store.list_history(actor)})
+                except Exception as exc:
+                    self._send_error_json(HTTPStatus.INTERNAL_SERVER_ERROR, str(exc), "internal_error")
                 return
 
             self._send_error_json(HTTPStatus.NOT_FOUND, f"Bilinmeyen endpoint: {path}", "not_found_error")
@@ -1995,8 +2024,12 @@ def create_http_server(service: KitsuneAPIService, host: str = "127.0.0.1", port
                 if not home or not away:
                     self._send_error_json(HTTPStatus.BAD_REQUEST, "'home' ve 'away' alanlari zorunludur.")
                     return
-                store = self._ensure_auth_store()
-                actor = self._get_actor()
+                try:
+                    store = self._ensure_auth_store()
+                    actor = self._get_actor()
+                except Exception as exc:
+                    self._send_error_json(HTTPStatus.INTERNAL_SERVER_ERROR, f"DB hatasi: {exc}", "internal_error")
+                    return
                 if actor["remaining"] <= 0:
                     self._send_error_json(
                         HTTPStatus.TOO_MANY_REQUESTS,
