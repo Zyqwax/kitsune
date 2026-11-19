@@ -859,3 +859,433 @@ def test_openai_compatible_api_and_webui_endpoints(tmp_path) -> None:
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+def test_live_fixtures_and_matchday_lineup_prediction(tmp_path) -> None:
+    """Canli fikstur listesi, tahmini/resmi kadro + yedek ve kadro bazli 1X2 duzeltmesi dogrulanir."""
+    import json
+    import threading
+    import urllib.request
+
+    from kitsune.api.server import KitsuneAPIService, create_http_server
+    from kitsune.data.live_feed import LiveFixtureAndSquadFeed, apply_squad_probability_shift
+    from kitsune.models.rich_model import EXPANDED_FEATURE_COLS
+
+    def _mk_athlete(pid: str, name: str, pos: str, apps: int, subs: int, goals: int = 0, assists: int = 0, saves: int = 0) -> dict:
+        return {
+            "id": pid,
+            "displayName": name,
+            "jersey": pid,
+            "position": {"abbreviation": pos},
+            "statistics": {
+                "splits": {
+                    "categories": [
+                        {
+                            "stats": [
+                                {"name": "appearances", "value": float(apps)},
+                                {"name": "subIns", "value": float(subs)},
+                                {"name": "totalGoals", "value": float(goals)},
+                                {"name": "goalAssists", "value": float(assists)},
+                                {"name": "shotsOnTarget", "value": float(goals * 2)},
+                                {"name": "totalShots", "value": float(goals * 4)},
+                                {"name": "saves", "value": float(saves)},
+                                {"name": "goalsConceded", "value": float(max(0, apps - subs))},
+                            ]
+                        }
+                    ]
+                }
+            },
+        }
+
+    def _mk_squad(prefix: str, star_boost: int) -> list[dict]:
+        players = [_mk_athlete(f"{prefix}1", f"{prefix} GK1", "G", 12, 0, saves=35 + star_boost)]
+        for i in range(4):
+            players.append(_mk_athlete(f"{prefix}d{i}", f"{prefix} DEF{i}", "D", 12, 0, goals=1, assists=1))
+        for i in range(4):
+            players.append(_mk_athlete(f"{prefix}m{i}", f"{prefix} MID{i}", "M", 12, 1, goals=2 + star_boost, assists=3))
+        for i in range(3):
+            players.append(_mk_athlete(f"{prefix}f{i}", f"{prefix} FWD{i}", "F", 12, 1, goals=6 + star_boost, assists=2))
+        # Yedek / dusuk sureli oyuncular
+        players.append(_mk_athlete(f"{prefix}gk2", f"{prefix} GK2", "G", 1, 0, saves=2))
+        for i in range(4):
+            players.append(_mk_athlete(f"{prefix}res{i}", f"{prefix} RES{i}", "M", 3, 3, goals=0, assists=0))
+        return players
+
+    home_athletes = _mk_squad("h", star_boost=2)
+    away_athletes = _mk_squad("a", star_boost=0)
+    official_home = [
+        {"starter": idx < 11, "jersey": a["jersey"], "position": a["position"], "athlete": {"id": a["id"], "displayName": a["displayName"]}}
+        for idx, a in enumerate(home_athletes[:16])
+    ]
+    official_away = [
+        {"starter": idx < 11, "jersey": a["jersey"], "position": a["position"], "athlete": {"id": a["id"], "displayName": a["displayName"]}}
+        for idx, a in enumerate(away_athletes[:16])
+    ]
+
+    feed = LiveFixtureAndSquadFeed(cache_dir=tmp_path / "cache")
+
+    def _fake_get_json(url: str, ttl_sec: int = 600, force_refresh: bool = False) -> dict:
+        if "/scoreboard" in url:
+            if "tur.1" in url:
+                return {
+                    "leagues": [{"shortName": "Süper Lig", "calendar": []}],
+                    "events": [
+                        {
+                            "id": "ev_expected",
+                            "date": "2026-11-24T17:45Z",
+                            "competitions": [
+                                {
+                                    "date": "2026-11-24T17:45Z",
+                                    "status": {"type": {"completed": False, "shortDetail": "Planli"}},
+                                    "competitors": [
+                                        {"homeAway": "home", "team": {"id": "432", "displayName": "Galatasaray", "logo": "https://img/gs.png"}},
+                                        {"homeAway": "away", "team": {"id": "362", "displayName": "Fenerbahce", "logo": "https://img/fb.png"}},
+                                    ],
+                                }
+                            ],
+                        }
+                    ],
+                }
+            return {"leagues": [{"calendar": []}], "events": []}
+        if "/teams/432/roster" in url:
+            return {"athletes": home_athletes}
+        if "/teams/362/roster" in url:
+            return {"athletes": away_athletes}
+        if "event=ev_expected" in url:
+            return {"rosters": [{"homeAway": "home", "roster": []}, {"homeAway": "away", "roster": []}]}
+        if "event=ev_official" in url:
+            return {
+                "rosters": [
+                    {"homeAway": "home", "formation": "4-2-3-1", "roster": official_home},
+                    {"homeAway": "away", "formation": "4-4-2", "roster": official_away},
+                ]
+            }
+        return {}
+
+    feed._get_json = _fake_get_json  # type: ignore[method-assign]
+
+    fxs = feed.list_upcoming_fixtures(league_code="T1")
+    assert len(fxs) == 1
+    assert fxs[0]["home_name"] == "Galatasaray" and fxs[0]["home_logo"] == "https://img/gs.png"
+
+    lu_exp = feed.get_match_lineup(
+        event_id="ev_expected",
+        espn_league_slug="tur.1",
+        league_code="T1",
+        home_espn_id="432",
+        away_espn_id="362",
+        home_name="Galatasaray",
+        away_name="Fenerbahce",
+    )
+    assert lu_exp["status"] == "beklenen"
+    assert len(lu_exp["home"]["starters"]) == 11
+    assert len(lu_exp["home"]["bench"]) >= 4
+
+    lu_off = feed.get_match_lineup(
+        event_id="ev_official",
+        espn_league_slug="tur.1",
+        league_code="T1",
+        home_espn_id="432",
+        away_espn_id="362",
+        home_name="Galatasaray",
+        away_name="Fenerbahce",
+    )
+    assert lu_off["status"] == "resmi"
+    assert lu_off["home"]["formation"] == "4-2-3-1"
+
+    # Yildiz oyunculari ilk 11'den cikarinca ev sahibi olasiligi dusmeli
+    base_p = np.array([0.25, 0.25, 0.50])
+    p_full, meta_full = apply_squad_probability_shift(base_p, lu_exp)
+    degraded_starter_ids = [p["player_id"] for p in lu_exp["home"]["starters"][:6]] + [
+        p["player_id"] for p in lu_exp["home"]["bench"][:5]
+    ]
+    lu_deg = feed.get_match_lineup(
+        event_id="ev_expected",
+        espn_league_slug="tur.1",
+        league_code="T1",
+        home_espn_id="432",
+        away_espn_id="362",
+        home_name="Galatasaray",
+        away_name="Fenerbahce",
+        custom_lineup={"home_starter_ids": degraded_starter_ids, "home_bench_ids": []},
+    )
+    assert lu_deg["home"]["metrics"]["completeness_delta"] < 0
+    p_deg, meta_deg = apply_squad_probability_shift(base_p, lu_deg)
+    assert abs(float(p_deg.sum()) - 1.0) < 1e-6
+    assert meta_deg["net_elo_shift"] < meta_full["net_elo_shift"]
+    assert p_deg[2] < p_full[2] and p_deg[0] > p_full[0]
+
+    # HTTP uclari uzerinden /v1/fixtures, /v1/lineup ve /v1/predict (custom_lineup) testi
+    rng = np.random.default_rng(7)
+    teams = ["Galatasaray", "Fenerbahce", "Besiktas", "Trabzonspor"]
+    rows = []
+    start = pd.Timestamp("2025-08-10T18:00:00Z")
+    for idx in range(32):
+        h, a = rng.choice(teams, size=2, replace=False)
+        ko = start + pd.Timedelta(days=idx * 2)
+        hg, ag = int(rng.poisson(1.5)), int(rng.poisson(1.1))
+        rows.append(
+            {
+                "Date": ko.strftime("%d/%m/%Y"), "Time": "18:00",
+                "HomeTeam": h, "AwayTeam": a, "FTHG": hg, "FTAG": ag,
+                "FTR": "H" if hg > ag else ("A" if ag > hg else "D"),
+                "HTHG": min(hg, 1), "HTAG": min(ag, 1),
+                "HS": 12, "AS": 9, "HST": 5, "AST": 3, "HF": 10, "AF": 12, "HY": 2, "AY": 2, "HR": 0, "AR": 0,
+            }
+        )
+    ing = ingest_football_data_csv(pd.DataFrame(rows), league_code="T1", season="2025/26")
+    fx = ing["fixture_version"].copy()
+    tm = ing["team_match"].copy()
+    fx["cutoff_at"] = [compute_cutoff(k, "T-45m") for k in fx["kickoff_utc"]]
+
+    elo_f = PointInTimeElo().compute_features(fx, tm, mode="historical")
+    form_f = PointInTimeTeamForm().compute_features(fx, tm, mode="historical")
+    ctx_f = ContextAndMarketFeatureBuilder().compute_features(fx, tm, mode="historical")
+    ds = pd.concat(
+        [
+            fx.reset_index(drop=True),
+            elo_f.drop(columns=["fixture_id"]).reset_index(drop=True),
+            form_f.drop(columns=["fixture_id"]).reset_index(drop=True),
+            ctx_f.drop(columns=["fixture_id"]).reset_index(drop=True),
+        ],
+        axis=1,
+    )
+
+    elo_m = EloProbabilityModel().fit(ds, ds["result_label"])
+    rich_m = RichTabularModel(feature_cols=EXPANDED_FEATURE_COLS, use_lightgbm=False, n_estimators=10).fit(
+        ds, ds["result_label"]
+    )
+    resolver = EloAndFormResolver(fixtures_df=fx, team_matches_df=tm, cache_dir=tmp_path / "res_cache")
+    svc = KitsuneAPIService(
+        data_dir=tmp_path,
+        artifacts_dir=tmp_path,
+        resolver=resolver,
+        rich_model=rich_m,
+        elo_model=elo_m,
+        live_feed=feed,
+    )
+    svc.initialize()
+
+    srv = create_http_server(svc, host="127.0.0.1", port=0)
+    port = srv.server_address[1]
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    try:
+        base = f"http://127.0.0.1:{port}"
+        with urllib.request.urlopen(f"{base}/v1/fixtures?league=T1") as r:
+            fx_json = json.loads(r.read().decode("utf-8"))
+            assert len(fx_json["fixtures"]) == 1
+            assert fx_json["fixtures"][0]["home_team_id"] == "T1:galatasaray"
+
+        with urllib.request.urlopen(
+            f"{base}/v1/lineup?event_id=ev_official&league=T1&espn_league_slug=tur.1&home_espn_id=432&away_espn_id=362&home=Galatasaray&away=Fenerbahce"
+        ) as r:
+            lu_json = json.loads(r.read().decode("utf-8"))
+            assert lu_json["status"] == "resmi"
+
+        req_full = urllib.request.Request(
+            f"{base}/v1/predict",
+            data=json.dumps(
+                {
+                    "home": "Galatasaray",
+                    "away": "Fenerbahce",
+                    "league_code": "T1",
+                    "event_id": "ev_expected",
+                    "espn_league_slug": "tur.1",
+                    "home_espn_id": "432",
+                    "away_espn_id": "362",
+                    "draw_margin": 0.0,
+                    "allow_fetch": True,
+                }
+            ).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req_full) as r:
+            p_full_json = json.loads(r.read().decode("utf-8"))
+            assert p_full_json["match_info"]["lineup_status"] == "beklenen"
+            assert p_full_json["lineup"] is not None
+
+        req_deg = urllib.request.Request(
+            f"{base}/v1/predict",
+            data=json.dumps(
+                {
+                    "home": "Galatasaray",
+                    "away": "Fenerbahce",
+                    "league_code": "T1",
+                    "event_id": "ev_expected",
+                    "espn_league_slug": "tur.1",
+                    "home_espn_id": "432",
+                    "away_espn_id": "362",
+                    "draw_margin": 0.0,
+                    "allow_fetch": True,
+                    "custom_lineup": {"home_starter_ids": degraded_starter_ids, "home_bench_ids": []},
+                }
+            ).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req_deg) as r:
+            p_deg_json = json.loads(r.read().decode("utf-8"))
+            m_full = p_full_json["models"]["kitsune-rich-v1"]
+            m_deg = p_deg_json["models"]["kitsune-rich-v1"]
+            assert abs(m_deg["p_home"] + m_deg["p_draw"] + m_deg["p_away"] - 1.0) < 1e-3
+            assert m_deg["p_home"] < m_full["p_home"]
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_auth_quota_limits_and_history_persistence(tmp_path) -> None:
+    """Misafir (3/gun) ve uye (20/gun) tahmin haklari, 429 siniri, gecmis gecisi ve logo proxy'si dogrulanir."""
+    import json
+    import threading
+    import urllib.error
+    import urllib.request
+
+    from kitsune.api.server import KitsuneAPIService, create_http_server
+    from kitsune.data.live_feed import _extract_logo
+    from kitsune.models.rich_model import EXPANDED_FEATURE_COLS
+
+    espn_logo = _extract_logo({"logo": "https://a.espncdn.com/i/teamlogos/soccer/500/362.png"})
+    assert espn_logo.startswith("https://wsrv.nl/?url=a.espncdn.com/i/teamlogos/soccer/500/362.png")
+
+    rng = np.random.default_rng(19)
+    teams = ["Galatasaray", "Fenerbahce", "Besiktas", "Trabzonspor"]
+    rows = []
+    start = pd.Timestamp("2025-08-10T18:00:00Z")
+    for idx in range(32):
+        h, a = rng.choice(teams, size=2, replace=False)
+        ko = start + pd.Timedelta(days=idx * 2)
+        hg, ag = int(rng.poisson(1.4)), int(rng.poisson(1.1))
+        rows.append(
+            {
+                "Date": ko.strftime("%d/%m/%Y"), "Time": "18:00",
+                "HomeTeam": h, "AwayTeam": a, "FTHG": hg, "FTAG": ag,
+                "FTR": "H" if hg > ag else ("A" if ag > hg else "D"),
+                "HTHG": min(hg, 1), "HTAG": min(ag, 1),
+                "HS": 11, "AS": 9, "HST": 5, "AST": 3, "HF": 10, "AF": 12, "HY": 2, "AY": 2, "HR": 0, "AR": 0,
+            }
+        )
+    ing = ingest_football_data_csv(pd.DataFrame(rows), league_code="T1", season="2025/26")
+    fx = ing["fixture_version"].copy()
+    tm = ing["team_match"].copy()
+    fx["cutoff_at"] = [compute_cutoff(k, "T-45m") for k in fx["kickoff_utc"]]
+
+    elo_f = PointInTimeElo().compute_features(fx, tm, mode="historical")
+    form_f = PointInTimeTeamForm().compute_features(fx, tm, mode="historical")
+    ctx_f = ContextAndMarketFeatureBuilder().compute_features(fx, tm, mode="historical")
+    ds = pd.concat(
+        [
+            fx.reset_index(drop=True),
+            elo_f.drop(columns=["fixture_id"]).reset_index(drop=True),
+            form_f.drop(columns=["fixture_id"]).reset_index(drop=True),
+            ctx_f.drop(columns=["fixture_id"]).reset_index(drop=True),
+        ],
+        axis=1,
+    )
+
+    elo_m = EloProbabilityModel().fit(ds, ds["result_label"])
+    rich_m = RichTabularModel(feature_cols=EXPANDED_FEATURE_COLS, use_lightgbm=False, n_estimators=10).fit(
+        ds, ds["result_label"]
+    )
+    resolver = EloAndFormResolver(fixtures_df=fx, team_matches_df=tm, cache_dir=tmp_path / "cache")
+    svc = KitsuneAPIService(
+        data_dir=tmp_path, artifacts_dir=tmp_path, resolver=resolver, rich_model=rich_m, elo_model=elo_m
+    )
+    svc.initialize()
+
+    srv = create_http_server(svc, host="127.0.0.1", port=0)
+    port = srv.server_address[1]
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    try:
+        base = f"http://127.0.0.1:{port}"
+        with urllib.request.urlopen(f"{base}/") as r:
+            html = r.read().decode("utf-8")
+            assert "landingPage" in html and "screenSelect" in html and "screenPredict" in html and "newPredictionTopBtn" in html
+            assert 'rel="manifest"' in html and 'property="og:title"' in html and "application/ld+json" in html
+
+        for asset_path, expected_substr in (
+            ("/favicon.svg", "<svg"),
+            ("/robots.txt", "Sitemap:"),
+            ("/sitemap.xml", "<urlset"),
+            ("/manifest.webmanifest", '"short_name": "Kitsune"'),
+        ):
+            with urllib.request.urlopen(f"{base}{asset_path}") as r:
+                assert r.status == 200 and expected_substr in r.read().decode("utf-8")
+
+        with urllib.request.urlopen(f"{base}/app") as r:
+            assert r.status == 200
+
+        with urllib.request.urlopen(f"{base}/v1/models") as r:
+            m_data = json.loads(r.read().decode("utf-8"))["data"]
+            assert all(m.get("name") and m.get("tagline") and m.get("description") and m.get("capabilities") for m in m_data)
+
+        guest_hdr = {"X-Guest-Id": "guest-test-1"}
+        req_st = urllib.request.Request(f"{base}/v1/auth/status", headers=guest_hdr)
+        with urllib.request.urlopen(req_st) as r:
+            st = json.loads(r.read().decode("utf-8"))
+            assert st["authenticated"] is False and st["daily_limit"] == 3 and st["remaining"] == 3
+
+        pred_body = json.dumps(
+            {"home": "Galatasaray", "away": "Fenerbahce", "league_code": "T1", "allow_fetch": False}
+        ).encode("utf-8")
+        for i in range(3):
+            req_p = urllib.request.Request(
+                f"{base}/v1/predict",
+                data=pred_body,
+                headers={"Content-Type": "application/json", **guest_hdr},
+                method="POST",
+            )
+            with urllib.request.urlopen(req_p) as r:
+                out = json.loads(r.read().decode("utf-8"))
+                assert out["quota"]["remaining"] == 2 - i
+
+        with urllib.request.urlopen(urllib.request.Request(f"{base}/v1/history", headers=guest_hdr)) as r:
+            hist = json.loads(r.read().decode("utf-8"))["history"]
+            assert len(hist) == 3
+
+        # 4. misafir tahmini 429 donmeli
+        req_p4 = urllib.request.Request(
+            f"{base}/v1/predict",
+            data=pred_body,
+            headers={"Content-Type": "application/json", **guest_hdr},
+            method="POST",
+        )
+        with pytest.raises(urllib.error.HTTPError) as exc_info:
+            urllib.request.urlopen(req_p4)
+        assert exc_info.value.code == 429
+
+        # Kayit olunca misafir gecmisi hesaba tasinmali ve gunluk hak 20 olmali
+        req_reg = urllib.request.Request(
+            f"{base}/v1/auth/register",
+            data=json.dumps({"username": "ali_test", "password": "secret123"}).encode("utf-8"),
+            headers={"Content-Type": "application/json", **guest_hdr},
+            method="POST",
+        )
+        with urllib.request.urlopen(req_reg) as r:
+            reg_out = json.loads(r.read().decode("utf-8"))
+            assert reg_out["authenticated"] is True
+            assert reg_out["daily_limit"] == 20 and reg_out["remaining"] == 20
+            assert len(reg_out["history"]) == 3
+            token = reg_out["token"]
+
+        auth_hdr = {"Authorization": f"Bearer {token}", "Content-Type": "application/json", **guest_hdr}
+        with urllib.request.urlopen(urllib.request.Request(f"{base}/v1/predict", data=pred_body, headers=auth_hdr, method="POST")) as r:
+            u_out = json.loads(r.read().decode("utf-8"))
+            assert u_out["quota"]["daily_limit"] == 20 and u_out["quota"]["remaining"] == 19
+
+        # Giris yapinca da 4 tahmin gecmisi hesapta kalmali
+        req_login = urllib.request.Request(
+            f"{base}/v1/auth/login",
+            data=json.dumps({"username": "ali_test", "password": "secret123"}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req_login) as r:
+            log_out = json.loads(r.read().decode("utf-8"))
+            assert len(log_out["history"]) == 4 and log_out["remaining"] == 19
+    finally:
+        srv.shutdown()
+        srv.server_close()
