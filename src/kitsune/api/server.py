@@ -588,9 +588,12 @@ WEB_UI_HTML = """<!DOCTYPE html>
       --text:#eef4ee; --muted:#95a89b; --accent:#c4ef75; --home:#8ddfae; --draw:#f4cf79; --away:#9fbaf5; --danger:#f49b91;
     }
     * { box-sizing:border-box; }
-    body { margin:0; min-height:100vh; background:var(--bg); color:var(--text); font-family:system-ui,-apple-system,sans-serif; line-height:1.45; }
-    .app-shell { display:flex; min-height:100vh; }
-    .sidebar { width:280px; flex:0 0 280px; background:var(--side); border-right:1px solid var(--border); display:flex; flex-direction:column; padding:16px 14px; gap:14px; position:sticky; top:0; height:100vh; }
+    html, body { margin:0; max-width:100%; overflow-x:hidden; }
+    body { min-height:100vh; min-height:100dvh; background:var(--bg); color:var(--text); font-family:system-ui,-apple-system,sans-serif; line-height:1.45; }
+    .app-shell { display:flex; min-height:100vh; min-height:100dvh; width:100%; max-width:100%; overflow-x:hidden; }
+    .sidebar { width:280px; flex:0 0 280px; background:var(--side); border-right:1px solid var(--border); display:flex; flex-direction:column; padding:16px 14px; gap:14px; position:sticky; top:0; height:100vh; height:100dvh; }
+    .side-backdrop { display:none; position:fixed; inset:0; background:rgba(0,0,0,.62); z-index:25; }
+    .side-backdrop.open { display:block; }
     .brand-row { display:flex; align-items:center; justify-content:space-between; gap:10px; }
     .brand { display:flex; align-items:center; gap:10px; font-size:1rem; font-weight:800; letter-spacing:.07em; }
     .brand-mark { display:grid; place-items:center; width:32px; height:32px; border-radius:9px; color:#152214; background:var(--accent); font-size:1rem; }
@@ -615,8 +618,10 @@ WEB_UI_HTML = """<!DOCTYPE html>
     .auth-user { font-size:.82rem; font-weight:650; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
     .main-area { flex:1; min-width:0; display:flex; flex-direction:column; }
     .topbar { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:14px 24px; border-bottom:1px solid var(--border); background:rgba(11,15,14,.85); backdrop-filter:blur(8px); position:sticky; top:0; z-index:10; }
-    .topbar-left { display:flex; align-items:center; gap:10px; }
-    .menu-btn { display:none; background:var(--panel); color:var(--text); border:1px solid var(--border); border-radius:9px; padding:7px 10px; font:inherit; cursor:pointer; }
+    .topbar-left { display:flex; align-items:center; gap:10px; min-width:0; flex:1; }
+    #topbarTitle { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    .menu-btn { display:none; background:var(--panel); color:var(--text); border:1px solid var(--border); border-radius:9px; padding:7px 10px; font:inherit; cursor:pointer; flex:0 0 auto; }
+    .mobile-only { display:none; }
     .badge { color:var(--muted); font-size:.78rem; border:1px solid var(--border); background:var(--panel); border-radius:999px; padding:5px 11px; white-space:nowrap; }
     .content { width:100%; max-width:880px; margin:0 auto; padding:24px 20px 64px; }
     .card { background:var(--panel); border:1px solid var(--border); border-radius:16px; padding:20px; margin-bottom:16px; }
@@ -719,14 +724,32 @@ WEB_UI_HTML = """<!DOCTYPE html>
     @media (max-width:860px) {
       .model-cards-grid, .feature-grid { grid-template-columns:1fr; }
       .land-links { display:none; }
-      .sidebar { position:fixed; left:0; top:0; z-index:30; transform:translateX(-100%); transition:transform .2s; }
+      .sidebar { position:fixed; left:0; top:0; z-index:30; width:min(84vw,300px); transform:translateX(-100%); transition:transform .2s; }
       .sidebar.open { transform:translateX(0); box-shadow:0 0 40px rgba(0,0,0,.6); }
-      .menu-btn { display:inline-block; }
+      .menu-btn, .mobile-only { display:inline-block; }
+      .topbar { padding:11px 14px; }
+      .content { padding:14px 12px 48px; }
+      .card { padding:15px; border-radius:14px; }
       .fx-toolbar { grid-template-columns:1fr; }
-      .fx-row { grid-template-columns:1fr auto 1fr; gap:8px; }
+      .fx-list { max-height:52dvh; }
+      .fx-row { grid-template-columns:minmax(0,1fr) auto minmax(0,1fr); gap:6px; padding:11px 12px; }
       .fx-time { grid-column:1 / -1; justify-content:flex-start; }
       .grid, .squad-grid { grid-template-columns:1fr; }
       .full { grid-column:auto; }
+    }
+    @media (max-width:600px) {
+      #statusBadge { display:none; }
+      .land-nav { padding:14px 14px; }
+      .land-main { padding:28px 14px 52px; }
+      .hero h1 { font-size:1.85rem; }
+      input, select { font-size:16px; }
+      .odds-grid { gap:6px; }
+      .odd-box { padding:9px 7px; }
+      .odd-val { font-size:1.25rem; }
+      .stats-grid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+      .pl-row { grid-template-columns:32px minmax(0,1fr) auto auto; gap:5px; font-size:.8rem; }
+      .pl-role { font-size:13px; padding:2px 4px; }
+      .confirm-teams { font-size:1rem; gap:8px; }
     }
   </style>
 </head>
@@ -788,6 +811,7 @@ WEB_UI_HTML = """<!DOCTYPE html>
   </div>
 
   <div id="appShell" class="app-shell hidden">
+    <div id="sidebarBackdrop" class="side-backdrop" onclick="toggleSidebar(false)"></div>
     <aside id="sidebar" class="sidebar">
       <div class="brand-row">
         <a href="/" class="brand" style="color:inherit; text-decoration:none;" onclick="event.preventDefault(); openLandingScreen();">
@@ -825,8 +849,8 @@ WEB_UI_HTML = """<!DOCTYPE html>
           <button type="button" class="menu-btn" onclick="toggleSidebar(true)">☰</button>
           <strong id="topbarTitle">Maç Seçimi</strong>
         </div>
-        <div style="display:flex; align-items:center; gap:8px;">
-          <span id="mobileQuotaBadge" class="badge">Hak: 3/3</span>
+        <div style="display:flex; align-items:center; gap:8px; flex:0 0 auto;">
+          <span id="mobileQuotaBadge" class="badge mobile-only">Hak: 3/3</span>
           <span id="statusBadge" class="badge" role="status">Yükleniyor…</span>
         </div>
       </header>
@@ -1146,6 +1170,7 @@ WEB_UI_HTML = """<!DOCTYPE html>
 
     function toggleSidebar(open) {
       document.getElementById('sidebar').classList.toggle('open', open);
+      document.getElementById('sidebarBackdrop').classList.toggle('open', open);
     }
 
     function showSelectScreen() {
