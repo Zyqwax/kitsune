@@ -98,6 +98,11 @@ def _pick_label(code: str) -> str:
     return {"H": "Ev Sahibi (MS1)", "D": "Beraberlik (MS0)", "A": "Deplasman (MS2)"}.get(code, code)
 
 
+def _default_auth_db_path(data_dir: Path) -> Path:
+    custom = os.environ.get("KITSUNE_DB_PATH", "").strip()
+    return Path(custom) if custom else (data_dir / "kitsune_app.sqlite")
+
+
 @dataclass
 class KitsuneAPIService:
     """Egitilmis modelleri ve Elo cozucuyu yonetir; OpenAI ve REST uclarini sunar."""
@@ -127,7 +132,7 @@ class KitsuneAPIService:
         if self.live_feed is None:
             self.live_feed = LiveFixtureAndSquadFeed(cache_dir=self.data_dir / "raw_cache")
         if self.auth_store is None:
-            self.auth_store = AuthAndQuotaStore(db_path=self.data_dir / "kitsune_app.sqlite")
+            self.auth_store = AuthAndQuotaStore(db_path=_default_auth_db_path(self.data_dir))
         admin_user = os.environ.get("KITSUNE_ADMIN_USER", "").strip()
         admin_pass = os.environ.get("KITSUNE_ADMIN_PASS", "")
         if admin_user and admin_pass:
@@ -1688,7 +1693,7 @@ def create_http_server(service: KitsuneAPIService, host: str = "127.0.0.1", port
 
         def _ensure_auth_store(self) -> AuthAndQuotaStore:
             if service.auth_store is None:
-                service.auth_store = AuthAndQuotaStore(db_path=service.data_dir / "kitsune_app.sqlite")
+                service.auth_store = AuthAndQuotaStore(db_path=_default_auth_db_path(service.data_dir))
             return service.auth_store
 
         def _extract_auth_headers(self) -> tuple[str, str]:
