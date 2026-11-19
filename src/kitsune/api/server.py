@@ -114,6 +114,7 @@ class KitsuneAPIService:
     total_matches: int = 0
     _team_counts: dict[str, int] = field(default_factory=dict, init=False, repr=False)
     _lock: threading.Lock = field(default_factory=threading.Lock, init=False, repr=False)
+    _ready_event: threading.Event = field(default_factory=threading.Event, init=False, repr=False)
 
     def initialize(self) -> None:
         """Veri deposunu yukler, Elo onbellegini hazirlar ve modelleri yukler/egitir."""
@@ -153,6 +154,7 @@ class KitsuneAPIService:
         self.resolver.precompute_latest_elo_state()
 
         if self.rich_model is not None and self.elo_model is not None:
+            self._ready_event.set()
             return
 
         bundle_path = self.artifacts_dir / "serving_models.joblib"
@@ -164,6 +166,7 @@ class KitsuneAPIService:
                 print(
                     f"Modeller yuklendi: {bundle_path} (egitim={bundle.get('train_matches', '?')} mac)"
                 )
+                self._ready_event.set()
                 return
 
         if fx_all.empty or tm_all.empty:
@@ -211,6 +214,7 @@ class KitsuneAPIService:
             bundle_path,
         )
         print(f"Modeller egitildi ve kaydedildi ({len(train_ds)} mac, {time.time() - t0:.1f} sn) -> {bundle_path}")
+        self._ready_event.set()
 
     def _model_output(self, probs_adh: np.ndarray, draw_margin: float) -> dict[str, Any]:
         raw_pa, raw_pd, raw_ph = float(probs_adh[0]), float(probs_adh[1]), float(probs_adh[2])
@@ -315,6 +319,8 @@ class KitsuneAPIService:
         custom_lineup: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Tek mac icin olasilik, adil oran, Elo, form ve mac gunu kadro ozelliklerini dondurur."""
+        if not self._ready_event.is_set():
+            self._ready_event.wait(timeout=60.0)
         if self.resolver is None or self.rich_model is None or self.elo_model is None:
             raise RuntimeError("KitsuneAPIService henuz baslatilmadi (initialize() cagrilmali).")
 
@@ -1801,10 +1807,11 @@ def create_http_server(service: KitsuneAPIService, host: str = "127.0.0.1", port
                 return
 
             if path == "/health":
+                ready = service._ready_event.is_set()
                 self._send_json(
                     HTTPStatus.OK,
                     {
-                        "status": "ok",
+                        "status": "ok" if ready else "initializing",
                         "total_matches": service.total_matches,
                         "total_teams": len(service.teams),
                         "models": [m["id"] for m in AVAILABLE_MODELS],

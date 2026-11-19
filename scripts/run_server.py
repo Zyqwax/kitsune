@@ -7,6 +7,7 @@ Kullanim:
 from __future__ import annotations
 
 import argparse
+import threading
 from pathlib import Path
 
 from kitsune.api.server import KitsuneAPIService, create_http_server
@@ -26,8 +27,8 @@ def main() -> None:
         artifacts_dir=args.artifacts_dir,
         train_from_season=args.train_from_season,
     )
-    service.initialize()
     server = create_http_server(service, host=args.host, port=args.port)
+    threading.Thread(target=service.initialize, daemon=True).start()
     print(f"Kitsune API & Web UI dinliyor: http://{args.host}:{args.port}")
     print(f"  - Web UI:           http://{args.host}:{args.port}/")
     print(f"  - OpenAI Base URL:  http://{args.host}:{args.port}/v1")
