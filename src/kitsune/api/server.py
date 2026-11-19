@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import threading
 import time
@@ -126,6 +127,10 @@ class KitsuneAPIService:
             self.live_feed = LiveFixtureAndSquadFeed(cache_dir=self.data_dir / "raw_cache")
         if self.auth_store is None:
             self.auth_store = AuthAndQuotaStore(db_path=self.data_dir / "kitsune_app.sqlite")
+        admin_user = os.environ.get("KITSUNE_ADMIN_USER", "").strip()
+        admin_pass = os.environ.get("KITSUNE_ADMIN_PASS", "")
+        if admin_user and admin_pass:
+            self.auth_store.ensure_user(admin_user, admin_pass, role="admin")
         fx_all, tm_all = self.resolver.ensure_loaded()
         self.total_matches = int(len(fx_all))
 
