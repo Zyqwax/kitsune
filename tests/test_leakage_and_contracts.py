@@ -729,7 +729,7 @@ def test_openai_compatible_api_and_webui_endpoints(tmp_path) -> None:
     import threading
     import urllib.request
 
-    from kitsune.api.server import KitsuneAPIService, create_http_server
+    from web.server import KitsuneAPIService, create_http_server
     from kitsune.models.rich_model import EXPANDED_FEATURE_COLS
 
     rng = np.random.default_rng(11)
@@ -876,7 +876,7 @@ def test_live_fixtures_and_matchday_lineup_prediction(tmp_path) -> None:
     import threading
     import urllib.request
 
-    from kitsune.api.server import KitsuneAPIService, create_http_server
+    from web.server import KitsuneAPIService, create_http_server
     from kitsune.data.live_feed import LiveFixtureAndSquadFeed, apply_squad_probability_shift
     from kitsune.models.rich_model import EXPANDED_FEATURE_COLS
 
@@ -1152,7 +1152,7 @@ def test_auth_quota_limits_and_history_persistence(tmp_path) -> None:
     import urllib.error
     import urllib.request
 
-    from kitsune.api.server import KitsuneAPIService, create_http_server
+    from web.server import KitsuneAPIService, create_http_server
     from kitsune.data.live_feed import _extract_logo
     from kitsune.models.rich_model import EXPANDED_FEATURE_COLS
 
@@ -1217,6 +1217,8 @@ def test_auth_quota_limits_and_history_persistence(tmp_path) -> None:
 
         for asset_path, expected_substr in (
             ("/favicon.svg", "<svg"),
+            ("/styles.css", ".app-shell"),
+            ("/app.js", "renderPrediction"),
             ("/robots.txt", "Sitemap:"),
             ("/sitemap.xml", "<urlset"),
             ("/manifest.webmanifest", '"short_name": "Kitsune"'),
@@ -1309,7 +1311,7 @@ def test_over_under_and_goal_range_models_and_api(tmp_path) -> None:
     import threading
     import urllib.request
 
-    from kitsune.api.server import KitsuneAPIService, create_http_server
+    from web.server import KitsuneAPIService, create_http_server
     from kitsune.models.goals import BttsModel, GoalRangeModel, OverUnderModel
     from kitsune.models.rich_model import EXPANDED_FEATURE_COLS
 

@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "kitsune"
-version = "0.1.0"
-description = "Zaman kesimli (point-in-time) mac oncesi 1X2 futbol tahmin ve deney platformu"
+version = "0.2.0"
+description = "Zaman kesimli (point-in-time) mac oncesi 1X2, Alt/Ust, Gol Araligi ve KG Var/Yok futbol tahmin platformu"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
@@ -13,6 +13,7 @@ dependencies = [
     "pandas>=2.0",
     "scipy>=1.10",
     "scikit-learn>=1.3",
+    "joblib>=1.3",
     "duckdb>=0.9",
     "pyarrow>=14.0",
     "lightgbm>=4.0",
@@ -22,6 +23,9 @@ dependencies = [
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+"kitsune.data" = ["*.json"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["src"]
+pythonpath = ["src", "."]

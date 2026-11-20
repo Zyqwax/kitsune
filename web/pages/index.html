@@ -1,0 +1,363 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Kitsune — Zaman Kesimli 1X2 Futbol Tahmin Platformu</title>
+  <meta name="description" content="16 hedef lig ve UEFA kupalarında T-45dk / T-24s sızıntısız zaman kesimi, canlı fikstür seçimi ve maç günü kadrosuyla 1X2 futbol tahmin olasılıkları." />
+  <meta name="keywords" content="futbol tahmin, 1X2 olasılık, maç tahmini, Elo futbol, maç günü kadrosu, Kitsune" />
+  <meta name="robots" content="index, follow" />
+  <meta name="theme-color" content="#0b0f0e" />
+  <meta property="og:type" content="website" />
+  <meta property="og:locale" content="tr_TR" />
+  <meta property="og:site_name" content="Kitsune" />
+  <meta property="og:title" content="Kitsune — Zaman Kesimli 1X2 Futbol Tahmin Platformu" />
+  <meta property="og:description" content="Gelecek maçları seç, tahmini ve resmi ilk 11 + yedek kadrosuyla sızıntısız 1X2 olasılıklarını ve adil oranları gör." />
+  <meta name="twitter:card" content="summary" />
+  <meta name="twitter:title" content="Kitsune — 1X2 Futbol Tahmin Platformu" />
+  <meta name="twitter:description" content="16 lig ve UEFA kupalarında canlı fikstür, kadro duyarlı 1X2 olasılıkları ve adil oranlar." />
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <script type="application/ld+json">
+  {"@context":"https://schema.org","@type":"WebApplication","name":"Kitsune","applicationCategory":"SportsApplication","operatingSystem":"Web","inLanguage":"tr","description":"16 hedef lig ve UEFA kupalarında zaman kesimli 1X2 futbol tahmin platformu."}
+  </script>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div id="landingPage" class="land-wrap">
+    <nav class="land-nav">
+      <div class="brand">
+        <span class="brand-mark">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4l5 4 3-1 3 1 5-4-1 8-7 8-7-8z"/><circle cx="9.5" cy="12" r="1" fill="currentColor"/><circle cx="14.5" cy="12" r="1" fill="currentColor"/></svg>
+        </span>
+        KITSUNE
+      </div>
+      <div class="land-links">
+        <a href="#modelsShowcase">Modeller</a>
+        <a href="#featuresShowcase">Özellikler</a>
+        <a href="/app" onclick="event.preventDefault(); openAppScreen();">Tahminler</a>
+      </div>
+      <div style="display:flex; align-items:center; gap:8px;">
+        <button type="button" class="btn" onclick="openAppScreen()">Tahminlere Başla →</button>
+      </div>
+    </nav>
+
+    <main class="land-main">
+      <section class="hero">
+        <span class="hero-eyebrow">Point-in-Time · 1X2 · Alt/Üst · Gol Aralığı · KG Var/Yok</span>
+        <h1>Gelecek maçları seç, kadro ve verilerle tahmin et.</h1>
+        <p>16 hedef lig ve UEFA kupalarında sızıntısız zaman kesimi (T-45dk / T-24s), canlı fikstür seçimi ve maç günü ilk 11 + yedek etkisiyle 1X2, Alt/Üst, Gol Aralığı ve KG Var/Yok olasılıkları üretin.</p>
+        <div class="hero-cta">
+          <button type="button" class="btn" onclick="openAppScreen()">Tahmin Ekranına Geç →</button>
+          <a href="#modelsShowcase" class="btn-ghost" style="text-decoration:none;">Modelleri İncele</a>
+          <span id="landingStatsBadge" class="badge">Yükleniyor…</span>
+        </div>
+      </section>
+
+      <section id="modelsShowcase" class="land-sec">
+        <h2 class="land-sec-title">Modeller</h2>
+        <div class="sub">1X2 maç sonucu, maç/takım Alt/Üst barajları (Ev/Dep 0.5–1.5 dahil), toplam gol aralığı ve KG Var/Yok modelleri — her birinin neyi tahmin ettiği ve mimarisi aşağıda.</div>
+        <div id="modelCardsGrid" class="model-cards-grid"></div>
+      </section>
+
+      <section id="featuresShowcase" class="land-sec">
+        <h2 class="land-sec-title">Neler Sunar?</h2>
+        <div class="feature-grid">
+          <div class="card" style="margin:0;">
+            <h3 style="margin:0 0 6px; font-size:1rem;">Canlı Fikstür &amp; Arama</h3>
+            <div class="sub">Takım veya lig seçerek yaklaşan maçları listele, tek onayla tahmin üret.</div>
+          </div>
+          <div class="card" style="margin:0;">
+            <h3 style="margin:0 0 6px; font-size:1rem;">Maç Günü Kadrosu</h3>
+            <div class="sub">Tahmini ve açıklanan resmi ilk 11 + yedek gücü olasılıklara doğrudan yansır.</div>
+          </div>
+          <div class="card" style="margin:0;">
+            <h3 style="margin:0 0 6px; font-size:1rem;">Hesap &amp; Kayıtlı Geçmiş</h3>
+            <div class="sub">Misafir olarak günde 3, üye girişiyle günde 20 tahmin hakkı ve kalıcı geçmiş.</div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div id="appShell" class="app-shell hidden">
+    <div id="sidebarBackdrop" class="side-backdrop" onclick="toggleSidebar(false)"></div>
+    <aside id="sidebar" class="sidebar">
+      <div class="brand-row">
+        <a href="/" class="brand" style="color:inherit; text-decoration:none;" onclick="event.preventDefault(); openLandingScreen();">
+          <span class="brand-mark">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4l5 4 3-1 3 1 5-4-1 8-7 8-7-8z"/><circle cx="9.5" cy="12" r="1" fill="currentColor"/><circle cx="14.5" cy="12" r="1" fill="currentColor"/></svg>
+          </span>
+          KITSUNE
+        </a>
+        <button type="button" class="menu-btn" onclick="toggleSidebar(false)">✕</button>
+      </div>
+      <button type="button" id="newPredictionSideBtn" class="new-btn" onclick="showSelectScreen()">＋ Yeni Tahmin</button>
+      <div class="side-label">Geçmiş Tahminler</div>
+      <div id="historyList" class="history-list">
+        <div class="hist-empty">Henüz tahmin yapılmadı.</div>
+      </div>
+      <div class="side-footer">
+        <div id="quotaBox" class="quota-box">
+          <div class="quota-top">
+            <span>Günlük Tahmin Hakkı</span>
+            <span id="quotaNum" class="quota-num">3 / 3</span>
+          </div>
+          <div class="quota-track"><div id="quotaFill" class="quota-fill" style="width:100%;"></div></div>
+          <div id="quotaSub" class="quota-sub">Misafir · 3/gün (Üye: 20/gün)</div>
+        </div>
+        <div id="authBox" class="auth-row">
+          <span id="authUserLabel" class="auth-user">Misafir</span>
+          <button type="button" id="authActionBtn" class="btn-ghost" onclick="openAuthModal()">Giriş / Kayıt</button>
+        </div>
+      </div>
+    </aside>
+
+    <div class="main-area">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button type="button" class="menu-btn" onclick="toggleSidebar(true)">☰</button>
+          <strong id="topbarTitle">Maç Seçimi</strong>
+        </div>
+        <div style="display:flex; align-items:center; gap:8px; flex:0 0 auto;">
+          <span id="mobileQuotaBadge" class="badge mobile-only">Hak: 3/3</span>
+          <span id="statusBadge" class="badge" role="status">Yükleniyor…</span>
+        </div>
+      </header>
+
+      <main class="content">
+        <section id="screenSelect">
+          <div class="card">
+            <div class="section-head">
+              <h1>Gelecek Maçlar</h1>
+              <span class="sub">Maçı seç, sonraki ekranda onayla</span>
+            </div>
+            <div class="fx-toolbar">
+              <input id="fixtureSearch" type="search" placeholder="Takım ara (ör. Aston Villa, Galatasaray)…" oninput="onFixtureSearchInput()" />
+              <select id="fixtureLeagueSel" onchange="loadFixtures()">
+                <option value="ALL">Popüler Ligler &amp; UEFA</option>
+                <option value="T1">T1 — Süper Lig</option>
+                <option value="E0">E0 — Premier League</option>
+                <option value="UCL">UCL — Şampiyonlar Ligi</option>
+                <option value="UEL">UEL — Avrupa Ligi</option>
+                <option value="UECL">UECL — Konferans Ligi</option>
+                <option value="SP1">SP1 — La Liga</option>
+                <option value="I1">I1 — Serie A</option>
+                <option value="D1">D1 — Bundesliga</option>
+                <option value="F1">F1 — Ligue 1</option>
+                <option value="N1">N1 — Eredivisie</option>
+                <option value="P1">P1 — Primeira Liga</option>
+                <option value="E1">E1 — Championship</option>
+                <option value="SC0">SC0 — Premiership</option>
+                <option value="B1">B1 — Pro League</option>
+                <option value="G1">G1 — Super League</option>
+              </select>
+              <button type="button" class="btn-ghost" onclick="loadFixtures()">Yenile</button>
+            </div>
+            <div id="fixtureList" class="fx-list">
+              <div class="fx-empty">Fikstürler yükleniyor…</div>
+            </div>
+
+            <details>
+              <summary>Manuel Maç Seçimi</summary>
+              <div class="grid">
+                <div class="full">
+                  <label for="leagueSel">Lig</label>
+                  <select id="leagueSel" onchange="filterTeams()"></select>
+                </div>
+                <div>
+                  <label for="homeInput">Ev sahibi</label>
+                  <input id="homeInput" list="homeList" autocomplete="off" placeholder="Takım adı…" />
+                  <datalist id="homeList"></datalist>
+                </div>
+                <div>
+                  <label for="awayInput">Deplasman</label>
+                  <input id="awayInput" list="awayList" autocomplete="off" placeholder="Takım adı…" />
+                  <datalist id="awayList"></datalist>
+                </div>
+                <div class="full">
+                  <label for="kickoffInput">Maç saati (UTC)</label>
+                  <input id="kickoffInput" type="datetime-local" />
+                </div>
+              </div>
+              <div style="margin-top:14px;">
+                <button type="button" class="btn" onclick="selectManualMatch()">Maçı Seç →</button>
+              </div>
+            </details>
+            <div id="selectErr" class="err hidden" role="alert"></div>
+          </div>
+        </section>
+
+        <section id="screenPredict" class="hidden">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; margin-bottom:14px; flex-wrap:wrap;">
+            <button type="button" id="newPredictionTopBtn" class="btn-ghost" onclick="showSelectScreen()">← Yeni Tahmin</button>
+            <span id="predictQuotaHint" class="badge"></span>
+          </div>
+
+          <div id="confirmCard" class="card">
+            <div class="confirm-matchup">
+              <div class="confirm-teams">
+                <span class="confirm-team"><span id="confHomeLogo"></span><span id="confHomeName">-</span></span>
+                <span class="fx-dash">vs</span>
+                <span class="confirm-team"><span id="confAwayName">-</span><span id="confAwayLogo"></span></span>
+              </div>
+              <span id="confMeta" class="sub"></span>
+            </div>
+            <div class="grid">
+              <div class="full">
+                <label for="horizonSel">Tahmin zamanı</label>
+                <select id="horizonSel"><option value="T-45m">Maçtan 45 dk önce (T-45m)</option><option value="T-24h">Maçtan 24 saat önce (T-24h)</option></select>
+              </div>
+            </div>
+            <div class="confirm-actions">
+              <button type="button" id="predictBtn" class="btn" onclick="runPredict(false)">Tahmini Onayla ve Oluştur</button>
+              <span id="confirmNote" class="sub">Onayladığınızda 1 tahmin hakkı kullanılır; tüm modeller (1X2, Alt/Üst, Gol Aralığı) ve maç günü kadrosu birlikte hesaplanır.</span>
+            </div>
+            <div id="predictErr" class="err hidden" role="alert"></div>
+          </div>
+
+          <div id="resultCard" class="card hidden">
+            <div class="section-head">
+              <div>
+                <h2 id="resTitle" style="font-size:1.2rem;"></h2>
+                <div id="resMeta" class="sub"></div>
+              </div>
+              <div>
+                <span id="badgeArgmax" class="pill"></span>
+                <span id="badgeBalanced" class="pill" style="border-color:var(--draw); background:rgba(245,158,11,0.18);"></span>
+                <span id="badgeSquad" class="pill"></span>
+              </div>
+            </div>
+
+            <div id="resultModelTabs" class="model-tabs"></div>
+            <div id="resModelInfo" class="model-explain" style="margin-bottom:14px;"></div>
+
+            <div id="view1x2">
+              <div class="prob-bar">
+                <div id="barH" class="seg-h"></div>
+                <div id="barD" class="seg-d"></div>
+                <div id="barA" class="seg-a"></div>
+              </div>
+
+              <div class="odds-grid">
+                <div class="odd-box">
+                  <div class="odd-title">MS1 — Ev Sahibi</div>
+                  <div id="oddH" class="odd-val">-</div>
+                  <div id="probH" class="odd-prob">-</div>
+                </div>
+                <div class="odd-box">
+                  <div class="odd-title">MS0 — Beraberlik</div>
+                  <div id="oddD" class="odd-val">-</div>
+                  <div id="probD" class="odd-prob">-</div>
+                </div>
+                <div class="odd-box">
+                  <div class="odd-title">MS2 — Deplasman</div>
+                  <div id="oddA" class="odd-val">-</div>
+                  <div id="probA" class="odd-prob">-</div>
+                </div>
+              </div>
+
+              <div id="drawMarginWrap" style="margin-top:12px;">
+                <div class="range-heading"><label for="drawMargin">Beraberlik duyarlılığı</label><output id="drawMarginVal" for="drawMargin">0.05</output></div>
+                <input id="drawMargin" type="range" min="0" max="0.40" step="0.01" value="0.05" oninput="onDrawMarginChange(this.value)" />
+              </div>
+            </div>
+
+            <div id="viewOverUnder" class="hidden">
+              <div class="prob-bar">
+                <div id="barOuOver" class="seg-h"></div>
+                <div id="barOuUnder" class="seg-a"></div>
+              </div>
+              <div id="ouMetaLine" class="sub" style="margin-bottom:10px;"></div>
+              <div class="gr-sub-title">Maç Toplam Gol Barajları (1.5 / 2.5 / 3.5 / 4.5)</div>
+              <div id="ouLinesGrid" class="ou-grid"></div>
+              <div class="gr-sub-title">Ev &amp; Deplasman Takım Gol Barajları (0.5 / 1.5 Alt-Üst)</div>
+              <div id="ouTeamLinesGrid" class="ou-grid"></div>
+            </div>
+
+            <div id="viewGoalRange" class="hidden">
+              <div class="prob-bar">
+                <div id="barGr01" style="background:var(--away);"></div>
+                <div id="barGr23" style="background:var(--home);"></div>
+                <div id="barGr45" style="background:var(--draw);"></div>
+                <div id="barGr6p" style="background:var(--accent);"></div>
+              </div>
+              <div id="grMetaLine" class="sub" style="margin-bottom:6px;"></div>
+              <div class="gr-sub-title">Standart Ayrık Gol Aralıkları (Toplam %100)</div>
+              <div id="grDisjointGrid" class="gr-disjoint-grid"></div>
+              <div class="gr-sub-title">Popüler Esnek Gol Aralıkları (1-2, 0-2, 2-4, 3-6, 4-5…)</div>
+              <div id="grPopularGrid" class="gr-pop-grid"></div>
+              <div class="gr-sub-title">Kesin Gol Sayısı Dağılımı</div>
+              <div id="grExactGrid" class="gr-pop-grid"></div>
+            </div>
+
+            <div id="viewBtts" class="hidden">
+              <div class="prob-bar">
+                <div id="barBttsYes" class="seg-h"></div>
+                <div id="barBttsNo" class="seg-a"></div>
+              </div>
+              <div id="bttsMetaLine" class="sub" style="margin-bottom:10px;"></div>
+              <div id="bttsCardsGrid" class="ou-grid"></div>
+              <div class="gr-sub-title">Takım Gol Atma İhtimali</div>
+              <div id="bttsTeamScoreGrid" class="ou-grid"></div>
+              <div class="gr-sub-title">4'lü Skor Senaryosu Dağılımı (Toplam %100)</div>
+              <div id="bttsScenariosGrid" class="gr-disjoint-grid"></div>
+            </div>
+
+            <div class="stats-grid" id="statsGrid"></div>
+            <div id="allModelsOverview"></div>
+          </div>
+
+          <div id="lineupCard" class="card hidden">
+            <details id="lineupDetails" class="lineup-details">
+              <summary class="lineup-summary">
+                <div>
+                  <h2>Maç Günü Kadrosu (İlk 11 &amp; Yedekler)</h2>
+                  <div id="lineupMeta" class="sub"></div>
+                </div>
+                <span class="pill lineup-toggle-hint" aria-hidden="true"></span>
+              </summary>
+              <div style="margin-top:14px;">
+                <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:12px;">
+                  <button type="button" id="refreshLineupBtn" class="btn-ghost" onclick="refreshOfficialLineup()">Resmi Kadroyu Kontrol Et</button>
+                  <button type="button" id="recalcLineupBtn" class="btn" onclick="runPredict(true)">Kadroyla Güncelle (1 Hak)</button>
+                </div>
+                <div class="stats-grid" id="squadStatsGrid"></div>
+                <div class="squad-grid" id="squadColumns"></div>
+              </div>
+            </details>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <div id="authModal" class="modal-backdrop hidden" onclick="if(event.target===this) closeAuthModal()">
+    <div class="modal-card">
+      <div class="section-head">
+        <h2>Hesap</h2>
+        <button type="button" class="btn-ghost" onclick="closeAuthModal()">✕</button>
+      </div>
+      <div class="tab-row">
+        <button type="button" id="tabLogin" class="tab-btn active" onclick="setAuthMode('login')">Giriş Yap</button>
+        <button type="button" id="tabReg" class="tab-btn" onclick="setAuthMode('register')">Kayıt Ol</button>
+      </div>
+      <div style="display:flex; flex-direction:column; gap:10px;">
+        <div>
+          <label for="authUser">Kullanıcı adı</label>
+          <input id="authUser" autocomplete="username" placeholder="En az 3 karakter" />
+        </div>
+        <div>
+          <label for="authPass">Şifre</label>
+          <input id="authPass" type="password" autocomplete="current-password" placeholder="En az 4 karakter" />
+        </div>
+        <div class="sub">Üye girişiyle günlük hak 20'ye çıkar ve geçmiş tahminleriniz hesabınıza kaydedilir.</div>
+        <div id="authErr" class="err hidden"></div>
+        <button type="button" id="authSubmitBtn" class="btn" onclick="submitAuth()">Giriş Yap</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

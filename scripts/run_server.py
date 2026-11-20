@@ -11,11 +11,13 @@ import sys
 import threading
 from pathlib import Path
 
-_SRC_DIR = str(Path(__file__).resolve().parents[1] / "src")
-if _SRC_DIR not in sys.path:
-    sys.path.insert(0, _SRC_DIR)
+_ROOT_DIR = Path(__file__).resolve().parents[1]
+_SRC_DIR = str(_ROOT_DIR / "src")
+for _p in (str(_ROOT_DIR), _SRC_DIR):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
 
-from kitsune.api.server import KitsuneAPIService, create_http_server
+from web.server import KitsuneAPIService, create_http_server
 
 
 def main() -> None:
