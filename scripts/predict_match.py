@@ -102,7 +102,7 @@ def main() -> None:
     if meta["fetched_leagues"]:
         print(f"Otomatik tamamlanan ligler: {meta['fetched_leagues']}")
 
-    for m_name, probs in (("RichTabular (Expanded)", p_rich), ("EloProbability (Cross)", p_elo)):
+    for m_name, probs in (("Kitsune Rich v1", p_rich), ("Kitsune Elo v1", p_elo)):
         pa, pd_, ph = float(probs[0]), float(probs[1]), float(probs[2])
         pred = CLASSES[int(np.argmax(probs))]
         print(
@@ -115,7 +115,7 @@ def main() -> None:
         for ln in ("1.5", "2.5", "3.5")
     )
     print(
-        f"  {'OverUnder (1.5/2.5/3.5)':24s} | BeklenenGol={ou_pred['expected_total_goals']:.2f} | "
+        f"  {'Kitsune Pulse v1':24s} | BeklenenGol={ou_pred['expected_total_goals']:.2f} | "
         f"{ou_summary} | Tahmin={ou_pred['pick']}"
     )
     tl = ou_pred.get("team_lines") or {}
@@ -126,11 +126,11 @@ def main() -> None:
         if ln in (tl.get(sk) or {})
     )
     print(
-        f"  {'Team O/U (Ev/Dep 0.5-1.5)':24s} | EvExp={ou_pred['expected_home_goals']:.2f} DepExp={ou_pred['expected_away_goals']:.2f} | "
+        f"  {'Pulse Takım Alt/Üst':24s} | EvExp={ou_pred['expected_home_goals']:.2f} DepExp={ou_pred['expected_away_goals']:.2f} | "
         f"{team_ou_summary}"
     )
     print(
-        f"  {'BTTS (KG Var/Yok)':24s} | Var={btts_pred['p_yes']:.3f} (Oran={btts_pred['odds_yes']:.2f}) | "
+        f"  {'Kitsune Sync v1':24s} | Var={btts_pred['p_yes']:.3f} (Oran={btts_pred['odds_yes']:.2f}) | "
         f"Yok={btts_pred['p_no']:.3f} (Oran={btts_pred['odds_no']:.2f}) | Tahmin={btts_pred['pick']}"
     )
     dj_summary = " ".join(
@@ -140,7 +140,7 @@ def main() -> None:
         f"{rng}={gr_pred['popular_ranges'][rng]['prob']:.3f}" for rng in ("1-2", "0-2", "3-6")
     )
     print(
-        f"  {'GoalRange (Aralik)':24s} | {dj_summary} | Esnek: {pop_summary} | Tahmin={gr_pred['pick']}"
+        f"  {'Kitsune Spectrum v1':24s} | {dj_summary} | Esnek: {pop_summary} | Tahmin={gr_pred['pick']}"
     )
 
 

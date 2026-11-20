@@ -356,7 +356,7 @@ class OverUnderModel:
     reg_lambda: float = 5.0
     core_anchor_weight: float = 0.45
     random_state: int = 42
-    version: str = "kitsune-ou-v1"
+    version: str = "kitsune-pulse-v1"
 
     active_cols_: list[str] = field(default_factory=list, init=False)
     base_total_goals_: float | None = field(default=None, init=False)
@@ -551,7 +551,7 @@ class OverUnderModel:
             )
             results.append(
                 {
-                    "model": "kitsune-ou-v1",
+                    "model": "kitsune-pulse-v1",
                     "model_type": "over_under",
                     "predicts": "Maç Toplam (1.5/2.5/3.5/4.5) ve Ev/Deplasman Takım (0.5/1.5) Alt / Üst Olasılıkları",
                     "expected_total_goals": round(float(lam[i]), 2),
@@ -596,7 +596,7 @@ class GoalRangeModel:
     reg_lambda: float = 5.0
     core_anchor_weight: float = 0.45
     random_state: int = 42
-    version: str = "kitsune-goal-range-v1"
+    version: str = "kitsune-spectrum-v1"
 
     active_cols_: list[str] = field(default_factory=list, init=False)
     base_total_goals_: float | None = field(default=None, init=False)
@@ -718,7 +718,7 @@ class GoalRangeModel:
 
             results.append(
                 {
-                    "model": "kitsune-goal-range-v1",
+                    "model": "kitsune-spectrum-v1",
                     "model_type": "goal_range",
                     "predicts": "Maç Toplam Gol Aralığı (0-1, 1-2, 0-2, 2-3, 2-4, 3-5, 3-6, 4-5, 6+)",
                     "expected_total_goals": round(float(lam[i]), 2),
@@ -755,7 +755,7 @@ class BttsModel:
     reg_lambda: float = 5.0
     core_anchor_weight: float = 0.45
     random_state: int = 42
-    version: str = "kitsune-btts-v1"
+    version: str = "kitsune-sync-v1"
 
     active_cols_: list[str] = field(default_factory=list, init=False)
     base_home_goals_: float | None = field(default=None, init=False)
@@ -908,7 +908,7 @@ class BttsModel:
 
             results.append(
                 {
-                    "model": "kitsune-btts-v1",
+                    "model": "kitsune-sync-v1",
                     "model_type": "btts",
                     "predicts": "Karşılıklı Gol (KG Var / KG Yok) ve Takım Gol Senaryoları",
                     "expected_home_goals": round(float(lam_h[i]), 2),

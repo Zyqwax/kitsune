@@ -1,4 +1,5 @@
 let allTeams = [];
+let allLeagues = {};
 let currentFixtures = [];
 let selectedFixture = null;
 let manualDraft = null;
@@ -11,88 +12,34 @@ let searchTimer = null;
 let availableModels = [];
 let activeModelId = 'kitsune-rich-v1';
 
-function modelIconSvg(id, accent) {
-  if (id === 'kitsune-elo-v1') {
-    return `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="${esc(accent || '#9fbaf5')}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l6-6 4 4 8-8"/><path d="M17 7h4v4"/></svg>`;
-  }
-  if (id === 'kitsune-ou-v1') {
-    return `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="${esc(accent || '#f4cf79')}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 16V4m0 0L3 8m4-4l4 4"/><path d="M17 8v12m0 0l4-4m-4 4l-4-4"/></svg>`;
-  }
-  if (id === 'kitsune-goal-range-v1') {
-    return `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="${esc(accent || '#8ddfae')}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="12" width="4" height="8" rx="1"/><rect x="10" y="6" width="4" height="14" rx="1"/><rect x="17" y="9" width="4" height="11" rx="1"/></svg>`;
-  }
-  if (id === 'kitsune-btts-v1') {
-    return `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="${esc(accent || '#f49b91')}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h13m0 0l-3-3m3 3l-3 3"/><path d="M20 16H7m0 0l3-3m-3 3l3 3"/></svg>`;
-  }
-  return `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="${esc(accent || '#c4ef75')}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4l5 4 3-1 3 1 5-4-1 8-7 8-7-8z"/><circle cx="9.5" cy="12" r="1" fill="${esc(accent || '#c4ef75')}"/><circle cx="14.5" cy="12" r="1" fill="${esc(accent || '#c4ef75')}"/></svg>`;
-}
-
 function getModelMeta(id) {
   return availableModels.find(m => m.id === id) || null;
 }
 
+function modelIconHtml(id) {
+  const icon = getModelMeta(id)?.icon;
+  return icon ? `<img class="model-symbol" src="${esc(icon)}" width="32" height="32" alt="" />` : '';
+}
+
 function renderModelExplainHtml(meta, fallbackId = '') {
   if (!meta) return `<div class="sub">${esc(fallbackId)}</div>`;
-  return `
-    <div class="model-explain-head">
-      <strong>${esc(meta.name || meta.id)}</strong>
-      <span class="pill">${esc(meta.badge || meta.version || '')}</span>
-    </div>
-    <div class="model-explain-target">Neyi tahmin eder? ${esc(meta.predicts || meta.tagline || '')}</div>
-    <div class="sub">${esc(meta.description || '')}</div>
-  `;
+  const summary = {
+    'kitsune-rich-v1': 'Çok yönlü maç tahmini',
+    'kitsune-elo-v1': 'Takım gücüne göre maç sonucu',
+    'kitsune-pulse-v1': 'Maç ve takım Alt/Üst',
+    'kitsune-spectrum-v1': 'Toplam gol aralığı',
+    'kitsune-sync-v1': 'Karşılıklı gol olasılığı',
+  }[meta.id] || '';
+  return `<div class="model-name">${modelIconHtml(meta.id)}<div>
+    <strong>${esc(meta.name || meta.id)}</strong>
+    <div class="sub">${esc(summary)}</div>
+  </div></div>`;
 }
 
-function renderModelsShowcase(models) {
-  availableModels = models || [];
-  const box = document.getElementById('modelCardsGrid');
-  if (!box) return;
-  box.innerHTML = availableModels.map(m => {
-    const caps = (m.capabilities || []).map(c => `<span class="cap-pill">${esc(c)}</span>`).join('');
-    const predictsBlock = m.predicts
-      ? `<div class="model-predicts"><strong>Neyi Tahmin Eder?</strong><div>${esc(m.predicts)}</div></div>`
-      : '';
-    return `<div class="model-card">
-      <div class="model-head">
-        <div class="model-id-row">
-          <div class="model-icon">${modelIconSvg(m.id, m.accent)}</div>
-          <div>
-            <h3 class="model-title">${esc(m.name || m.id)}</h3>
-            <div class="model-tag">${esc(m.tagline || '')}</div>
-          </div>
-        </div>
-        <span class="pill">${esc(m.badge || m.version || 'v1')}</span>
-      </div>
-      ${predictsBlock}
-      <p class="model-desc">${esc(m.description || '')}</p>
-      <div class="sub">Mimari: ${esc(m.architecture || '-')} · Sürüm: ${esc(m.version || 'v1')}</div>
-      <div class="cap-list">${caps}</div>
-    </div>`;
-  }).join('');
+function displayTeamName(label) {
+  return String(label || '').replace(/\s+\(([^()]+)\)$/, (suffix, code) =>
+    Object.hasOwn(allLeagues, code) ? '' : suffix).trim();
 }
-
-function openAppScreen(push = true) {
-  document.getElementById('landingPage').classList.add('hidden');
-  document.getElementById('appShell').classList.remove('hidden');
-  document.title = 'Maç Seçimi · Kitsune';
-  if (push && window.location.pathname !== '/app') {
-    history.pushState({ view: 'app' }, '', '/app');
-  }
-}
-
-function openLandingScreen(push = true) {
-  document.getElementById('appShell').classList.add('hidden');
-  document.getElementById('landingPage').classList.remove('hidden');
-  document.title = 'Kitsune — Zaman Kesimli 1X2 Futbol Tahmin Platformu';
-  if (push && window.location.pathname !== '/') {
-    history.pushState({ view: 'landing' }, '', '/');
-  }
-}
-
-window.addEventListener('popstate', () => {
-  if (window.location.pathname === '/app') openAppScreen(false);
-  else openLandingScreen(false);
-});
 
 function selectResultModel(modelId) {
   activeModelId = modelId;
@@ -123,19 +70,6 @@ async function apiFetch(url, opts = {}) {
   return fetch(url, { ...opts, headers });
 }
 
-async function parseJsonSafe(res) {
-  const text = await res.text();
-  try {
-    return JSON.parse(text);
-  } catch (e) {
-    throw new Error(`Sunucu geçici yanıt veremedi (HTTP ${res.status}). Sayfayı yenileyip tekrar deneyin.`);
-  }
-}
-
-function esc(s) {
-  return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-}
-
 function crestHtml(url, name, large = false) {
   const cls = large ? 'fx-crest-lg' : 'fx-crest';
   const phCls = large ? 'fx-crest-ph lg' : 'fx-crest-ph';
@@ -159,6 +93,7 @@ function formatKickoffTr(iso) {
 function toggleSidebar(open) {
   document.getElementById('sidebar').classList.toggle('open', open);
   document.getElementById('sidebarBackdrop').classList.toggle('open', open);
+  document.body.classList.toggle('sidebar-open', open);
 }
 
 function showSelectScreen() {
@@ -166,7 +101,7 @@ function showSelectScreen() {
   document.getElementById('screenSelect').classList.remove('hidden');
   document.getElementById('screenPredict').classList.add('hidden');
   document.getElementById('topbarTitle').textContent = 'Maç Seçimi';
-  if (window.location.pathname === '/app') document.title = 'Maç Seçimi · Kitsune';
+  document.title = 'Maç Seçimi · Kitsune';
   renderHistory();
   toggleSidebar(false);
 }
@@ -212,8 +147,8 @@ function renderHistory() {
   box.innerHTML = historyItems.map((h, i) => {
     const cls = activeHistoryId === h.id ? ' active' : '';
     return `<button type="button" class="hist-item${cls}" onclick="openHistoryItem(${i})">
-      <div class="hist-title">${esc(h.home_label)} vs ${esc(h.away_label)}</div>
-      <div class="hist-sub"><span>${esc(h.league_code)} · ${esc(h.pick_label)}</span><span>%${(Number(h.p_home)*100).toFixed(0)}</span></div>
+      <div class="hist-title">${esc(displayTeamName(h.home_label))} vs ${esc(displayTeamName(h.away_label))}</div>
+      <div class="hist-sub"><span>${esc(h.pick_label)}</span><span>%${(Number(h.p_home)*100).toFixed(0)}</span></div>
     </button>`;
   }).join('');
 }
@@ -225,11 +160,11 @@ function openHistoryItem(idx) {
   selectedFixture = null;
   manualDraft = null;
   const mi = item.payload.match_info || {};
-  populateConfirmCard(mi.home_label, mi.away_label, '', '', `${mi.league_code || ''} · ${formatKickoffTr(mi.kickoff_utc)}`);
+  populateConfirmCard(mi.home_label, mi.away_label, '', '', formatKickoffTr(mi.kickoff_utc));
   document.getElementById('confirmCard').classList.add('hidden');
   const ld = document.getElementById('lineupDetails');
   if (ld) ld.open = false;
-  showPredictScreen(`${mi.home_label} vs ${mi.away_label}`);
+  showPredictScreen(`${displayTeamName(mi.home_label)} vs ${displayTeamName(mi.away_label)}`);
   renderPrediction(item.payload);
   renderHistory();
 }
@@ -326,29 +261,27 @@ function onDrawMarginChange(val) {
 }
 
 async function initApp() {
-  if (window.location.pathname === '/app') openAppScreen(false);
-  else openLandingScreen(false);
   const tomorrow = new Date(Date.now() + 24 * 3600 * 1000);
   document.getElementById('kickoffInput').value = tomorrow.toISOString().slice(0, 16);
   try {
-    const [hRes, tRes, mRes] = await Promise.all([apiFetch('/health'), apiFetch('/v1/teams'), apiFetch('/v1/models')]);
-    const health = await hRes.json();
+    const [tRes, mRes] = await Promise.all([apiFetch('/v1/teams'), apiFetch('/v1/models')]);
     const tData = await tRes.json();
     const mData = await mRes.json();
-    document.getElementById('statusBadge').textContent = `${health.total_matches.toLocaleString('tr-TR')} maç`;
-    document.getElementById('landingStatsBadge').textContent = `${health.total_matches.toLocaleString('tr-TR')} maç · ${health.total_teams} takım`;
-    renderModelsShowcase(mData.data || []);
+    document.getElementById('statusBadge').classList.add('hidden');
+    availableModels = mData.data || [];
 
     allTeams = tData.teams || [];
+    allLeagues = tData.leagues || {};
     const sel = document.getElementById('leagueSel');
     const entries = Object.entries(tData.leagues || {});
     sel.add(new Option('UEFA — Avrupa Kupaları', 'UEFA', true, true));
     for (const [code, name] of entries) {
-      if (code !== 'UEFA') sel.add(new Option(`${code} — ${name}`, code));
+      if (code !== 'UEFA') sel.add(new Option(name, code));
     }
     filterTeams();
   } catch (e) {
     document.getElementById('statusBadge').textContent = 'Bağlantı hatası';
+    document.getElementById('statusBadge').classList.remove('hidden');
   }
   await Promise.all([refreshAuthStatus(), loadFixtures()]);
 }
@@ -386,14 +319,14 @@ function renderFixtures(fixtures) {
       <span class="fx-side home">${crestHtml(fx.home_logo, fx.home_name)}<span class="fx-name">${esc(fx.home_name)}</span></span>
       <span class="fx-dash">-</span>
       <span class="fx-side away"><span class="fx-name">${esc(fx.away_name)}</span>${crestHtml(fx.away_logo, fx.away_name)}</span>
-      <span class="fx-time"><span class="fx-lg">${esc(fx.league_code)}</span><span>${esc(formatKickoffTr(fx.kickoff_utc))}</span></span>
+      <span class="fx-time"><span>${esc(formatKickoffTr(fx.kickoff_utc))}</span></span>
     </button>`;
   }).join('');
 }
 
 function populateConfirmCard(hName, aName, hLogo, aLogo, metaText) {
-  document.getElementById('confHomeName').textContent = hName;
-  document.getElementById('confAwayName').textContent = aName;
+  document.getElementById('confHomeName').textContent = displayTeamName(hName);
+  document.getElementById('confAwayName').textContent = displayTeamName(aName);
   document.getElementById('confHomeLogo').innerHTML = crestHtml(hLogo, hName, true);
   document.getElementById('confAwayLogo').innerHTML = crestHtml(aLogo, aName, true);
   document.getElementById('confMeta').textContent = metaText;
@@ -454,7 +387,7 @@ function selectManualMatch() {
   populateConfirmCard(
     document.getElementById('homeInput').value.trim(),
     document.getElementById('awayInput').value.trim(),
-    '', '', `${lg} · ${formatKickoffTr(manualDraft.kickoff_utc)}`
+    '', '', formatKickoffTr(manualDraft.kickoff_utc)
   );
   showPredictScreen('Tahmin Onayı');
 }
@@ -466,13 +399,15 @@ function filterTeams() {
     : allTeams.filter(t => t.league === lg);
   for (const id of ['homeList', 'awayList']) {
     const datalist = document.getElementById(id);
-    datalist.replaceChildren(...list.map(t => new Option(t.label, t.label)));
+    datalist.replaceChildren(...list.map(t => new Option(displayTeamName(t.label), displayTeamName(t.label))));
   }
 }
 
 function teamValue(id) {
   const value = document.getElementById(id).value.trim();
-  return allTeams.find(t => t.label === value)?.team_id || value;
+  const league = document.getElementById('leagueSel').value;
+  const matches = allTeams.filter(t => t.label === value || displayTeamName(t.label) === value);
+  return (matches.find(t => t.league === league) || matches[0])?.team_id || value;
 }
 
 function collectCustomLineup() {
@@ -570,7 +505,7 @@ async function refreshOfficialLineup() {
 function renderPrediction(data, overrideDm = null) {
   lastPredictionData = data;
   const dm = overrideDm !== null ? overrideDm : (Number.parseFloat(document.getElementById('drawMargin')?.value) || 0);
-  const m = data.match_info;
+  const m = { ...data.match_info, home_label: displayTeamName(data.match_info.home_label), away_label: displayTeamName(data.match_info.away_label) };
   const modelsMap = data.models || {};
   if (!modelsMap[activeModelId]) {
     activeModelId = modelsMap['kitsune-rich-v1'] ? 'kitsune-rich-v1' : (Object.keys(modelsMap)[0] || 'kitsune-rich-v1');
@@ -581,7 +516,7 @@ function renderPrediction(data, overrideDm = null) {
   document.getElementById('resultCard').classList.remove('hidden');
   document.getElementById('resTitle').textContent = `${m.home_label} vs ${m.away_label}`;
   document.getElementById('resMeta').textContent =
-    `${m.league_name} (${m.horizon}) · Kesim: ${m.cutoff_at} · Maç: ${m.home_matches_found} / ${m.away_matches_found}`;
+    formatKickoffTr(m.kickoff_utc);
 
   const badgeSquad = document.getElementById('badgeSquad');
   if (m.lineup_status === 'resmi') {
@@ -603,7 +538,7 @@ function renderPrediction(data, overrideDm = null) {
     .map(id => {
       const meta = getModelMeta(id);
       const lbl = meta ? meta.name : id;
-      return `<button type="button" class="model-tab-btn${id === activeId ? ' active' : ''}" onclick="selectResultModel('${esc(id)}')">${esc(lbl)}</button>`;
+      return `<button type="button" class="model-tab-btn${id === activeId ? ' active' : ''}" onclick="selectResultModel('${esc(id)}')">${modelIconHtml(id)}${esc(lbl)}</button>`;
     }).join('');
 
   document.getElementById('resModelInfo').innerHTML = renderModelExplainHtml(getModelMeta(activeId), activeId);
@@ -645,9 +580,9 @@ function renderPrediction(data, overrideDm = null) {
     </div>`;
   };
 
-  if (activeId === 'kitsune-ou-v1' && modelsMap['kitsune-ou-v1']) {
+  if (activeId === 'kitsune-pulse-v1' && modelsMap['kitsune-pulse-v1']) {
     viewOu.classList.remove('hidden');
-    const ou = modelsMap['kitsune-ou-v1'];
+    const ou = modelsMap['kitsune-pulse-v1'];
     document.getElementById('badgeArgmax').textContent = `2.5 Ana: ${ou.pick_label} (${ou.pick})`;
     document.getElementById('badgeBalanced').textContent = `En Güçlü: ${ou.balanced_label}`;
 
@@ -655,13 +590,8 @@ function renderPrediction(data, overrideDm = null) {
     const pUnderPct = (ou.p_under * 100).toFixed(1);
     document.getElementById('barOuOver').style.width = pOverPct + '%';
     document.getElementById('barOuUnder').style.width = pUnderPct + '%';
-    const gShift = Number(ou.squad_goal_shift || 0);
-    const shiftTxt = gShift ? ` · Kadro Gol Kayması: ${gShift >= 0 ? '+' : ''}${gShift.toFixed(2)}` : '';
-    const teamExpTxt = (ou.expected_home_goals !== undefined && ou.expected_away_goals !== undefined)
-      ? ` (Ev: ${Number(ou.expected_home_goals).toFixed(2)} · Dep: ${Number(ou.expected_away_goals).toFixed(2)})`
-      : '';
     document.getElementById('ouMetaLine').textContent =
-      `Beklenen Toplam Gol: ${Number(ou.expected_total_goals).toFixed(2)}${teamExpTxt} · 2.5 Üst %${pOverPct} / 2.5 Alt %${pUnderPct}${shiftTxt}`;
+      `Beklenen gol: ${Number(ou.expected_total_goals).toFixed(2)}`;
 
     const lineOrder = ['1.5', '2.5', '3.5', '4.5'];
     document.getElementById('ouLinesGrid').innerHTML = lineOrder
@@ -679,10 +609,10 @@ function renderPrediction(data, overrideDm = null) {
       }
     }
     document.getElementById('ouTeamLinesGrid').innerHTML = teamCards.join('');
-  } else if (activeId === 'kitsune-btts-v1' && modelsMap['kitsune-btts-v1']) {
+  } else if (activeId === 'kitsune-sync-v1' && modelsMap['kitsune-sync-v1']) {
     viewBt.classList.remove('hidden');
-    const bt = modelsMap['kitsune-btts-v1'];
-    document.getElementById('badgeArgmax').textContent = `KG Tahmini: ${bt.pick} (${bt.pick_code})`;
+    const bt = modelsMap['kitsune-sync-v1'];
+    document.getElementById('badgeArgmax').textContent = `Tahmin: ${bt.pick}`;
     document.getElementById('badgeBalanced').textContent = `Senaryo: ${bt.balanced_label}`;
 
     const yesPct = (bt.p_yes * 100).toFixed(1);
@@ -690,17 +620,17 @@ function renderPrediction(data, overrideDm = null) {
     document.getElementById('barBttsYes').style.width = yesPct + '%';
     document.getElementById('barBttsNo').style.width = noPct + '%';
     document.getElementById('bttsMetaLine').textContent =
-      `Beklenen Gol -> Ev: ${Number(bt.expected_home_goals).toFixed(2)} · Dep: ${Number(bt.expected_away_goals).toFixed(2)} · KG Var %${yesPct} / KG Yok %${noPct}`;
+      `Beklenen gol · Ev: ${Number(bt.expected_home_goals).toFixed(2)} · Deplasman: ${Number(bt.expected_away_goals).toFixed(2)}`;
 
     const yesWin = bt.p_yes >= bt.p_no;
     document.getElementById('bttsCardsGrid').innerHTML = `
-      <div class="odd-box" style="${yesWin ? 'border-color:rgba(141,223,174,.55);' : ''}">
-        <div class="odd-title">KG Var (İki Takım da Gol Atar)</div>
+      <div class="odd-box" style="${yesWin ? 'border-color:var(--accent-border);' : ''}">
+        <div class="odd-title">KG Var</div>
         <div class="odd-val">${Number(bt.odds_yes).toFixed(2)}</div>
         <div class="odd-prob">%${yesPct} Olasılık</div>
       </div>
-      <div class="odd-box" style="${!yesWin ? 'border-color:rgba(159,186,245,.55);' : ''}">
-        <div class="odd-title">KG Yok (En Az Biri Gol Atamaz)</div>
+      <div class="odd-box" style="${!yesWin ? 'border-color:var(--draw-border);' : ''}">
+        <div class="odd-title">KG Yok</div>
         <div class="odd-val">${Number(bt.odds_no).toFixed(2)}</div>
         <div class="odd-prob">%${noPct} Olasılık</div>
       </div>
@@ -708,12 +638,12 @@ function renderPrediction(data, overrideDm = null) {
 
     document.getElementById('bttsTeamScoreGrid').innerHTML = `
       <div class="gr-chip">
-        <div class="gr-chip-title">Ev Sahibi Gol Atar (1+)</div>
+        <div class="gr-chip-title">Ev sahibi gol atar</div>
         <div class="gr-chip-prob">%${(bt.p_home_scores * 100).toFixed(1)}</div>
         <div class="odd-prob">Adil Oran: ${Number(bt.odds_home_scores).toFixed(2)}</div>
       </div>
       <div class="gr-chip">
-        <div class="gr-chip-title">Deplasman Gol Atar (1+)</div>
+        <div class="gr-chip-title">Deplasman gol atar</div>
         <div class="gr-chip-prob">%${(bt.p_away_scores * 100).toFixed(1)}</div>
         <div class="odd-prob">Adil Oran: ${Number(bt.odds_away_scores).toFixed(2)}</div>
       </div>
@@ -732,11 +662,11 @@ function renderPrediction(data, overrideDm = null) {
           <div class="odd-prob">Oran: ${Number(obj.odds).toFixed(2)}</div>
         </div>`;
       }).join('');
-  } else if (activeId === 'kitsune-goal-range-v1' && modelsMap['kitsune-goal-range-v1']) {
+  } else if (activeId === 'kitsune-spectrum-v1' && modelsMap['kitsune-spectrum-v1']) {
     viewGr.classList.remove('hidden');
-    const gr = modelsMap['kitsune-goal-range-v1'];
-    document.getElementById('badgeArgmax').textContent = `Ayrık Tercih: ${gr.pick_label} (%${(gr.pick_prob * 100).toFixed(1)})`;
-    document.getElementById('badgeBalanced').textContent = `Esnek: ${gr.balanced_label}`;
+    const gr = modelsMap['kitsune-spectrum-v1'];
+    document.getElementById('badgeArgmax').textContent = `Tahmin: ${gr.pick_label} (%${(gr.pick_prob * 100).toFixed(1)})`;
+    document.getElementById('badgeBalanced').textContent = `Alternatif: ${gr.balanced_label}`;
 
     const dj = gr.disjoint_ranges || {};
     document.getElementById('barGr01').style.width = ((dj['0-1']?.prob || 0) * 100).toFixed(1) + '%';
@@ -744,7 +674,7 @@ function renderPrediction(data, overrideDm = null) {
     document.getElementById('barGr45').style.width = ((dj['4-5']?.prob || 0) * 100).toFixed(1) + '%';
     document.getElementById('barGr6p').style.width = ((dj['6+']?.prob || 0) * 100).toFixed(1) + '%';
     document.getElementById('grMetaLine').textContent =
-      `Beklenen Toplam Gol: ${Number(gr.expected_total_goals).toFixed(2)} · Mavi: 0-1 · Yeşil: 2-3 · Sarı: 4-5 · Açık Yeşil: 6+`;
+      `Beklenen gol: ${Number(gr.expected_total_goals).toFixed(2)}`;
 
     const djOrder = ['0-1', '2-3', '4-5', '6+'];
     document.getElementById('grDisjointGrid').innerHTML = djOrder
@@ -788,11 +718,8 @@ function renderPrediction(data, overrideDm = null) {
   } else {
     view1x2.classList.remove('hidden');
     const main1x2Id = activeId === 'kitsune-elo-v1' ? 'kitsune-elo-v1' : 'kitsune-rich-v1';
-    const altId = main1x2Id === 'kitsune-rich-v1' ? 'kitsune-elo-v1' : 'kitsune-rich-v1';
     const richRaw = modelsMap[main1x2Id] || modelsMap['kitsune-rich-v1'];
     const r = applyDrawMargin(richRaw, dm);
-    const el = applyDrawMargin(modelsMap[altId] || richRaw, dm);
-    const altTag = altId === 'kitsune-elo-v1' ? 'Elo' : 'Rich';
 
     document.getElementById('badgeArgmax').textContent = `Standart: ${r.argmax_label}`;
     document.getElementById('badgeBalanced').textContent = `Dengeli: ${r.balanced_label}`;
@@ -805,23 +732,17 @@ function renderPrediction(data, overrideDm = null) {
     document.getElementById('oddH').textContent = r.odds_ms1.toFixed(2);
     document.getElementById('oddD').textContent = r.odds_ms0.toFixed(2);
     document.getElementById('oddA').textContent = r.odds_ms2.toFixed(2);
-    document.getElementById('probH').textContent = `%${ph} (${altTag}: ${el.odds_ms1.toFixed(2)})`;
-    document.getElementById('probD').textContent = `%${pd} (${altTag}: ${el.odds_ms0.toFixed(2)})`;
-    document.getElementById('probA').textContent = `%${pa} (${altTag}: ${el.odds_ms2.toFixed(2)})`;
+    document.getElementById('probH').textContent = `%${ph}`;
+    document.getElementById('probD').textContent = `%${pd}`;
+    document.getElementById('probA').textContent = `%${pa}`;
   }
 
-  const expGoals = kf.expected_total_goals ?? modelsMap['kitsune-ou-v1']?.expected_total_goals;
-  const shiftVal = kf.squad_elo_shift ?? 0;
-  const shiftStr = (shiftVal >= 0 ? '+' : '') + Number(shiftVal).toFixed(1);
+  const expGoals = kf.expected_total_goals ?? modelsMap['kitsune-pulse-v1']?.expected_total_goals;
   const stats = [
-    ['Ev Elo', kf.elo_home?.toFixed(0) ?? '-'],
-    ['Dep Elo', kf.elo_away?.toFixed(0) ?? '-'],
-    ['Elo Farkı', (kf.elo_cross_diff >= 0 ? '+' : '') + (kf.elo_cross_diff?.toFixed(1) ?? '-')],
-    ['Beklenen Gol', expGoals !== undefined && expGoals !== null ? Number(expGoals).toFixed(2) : '-'],
-    ['Kadro Etkisi', shiftStr],
-    ['Ev Gol (EWM)', kf.home_goals_for_ewm?.toFixed(2) ?? '-'],
-    ['Dep Gol (EWM)', kf.away_goals_for_ewm?.toFixed(2) ?? '-'],
-    ['H2H', `${kf.h2h_matches ?? 0} maç (${kf.h2h_home_gd_shrunk ?? 0})`],
+    ['Beklenen gol', expGoals !== undefined && expGoals !== null ? Number(expGoals).toFixed(2) : '-'],
+    ['Ev sahibi gol formu', kf.home_goals_for_ewm?.toFixed(2) ?? '-'],
+    ['Deplasman gol formu', kf.away_goals_for_ewm?.toFixed(2) ?? '-'],
+    ['Önceki karşılaşmalar', `${kf.h2h_matches ?? 0} maç`],
   ];
   document.getElementById('statsGrid').innerHTML = stats.map(
     ([k, v]) => `<div class="stat-item"><div class="stat-k">${k}</div><div class="stat-v">${v}</div></div>`
@@ -831,33 +752,37 @@ function renderPrediction(data, overrideDm = null) {
   if (modelsMap['kitsune-rich-v1']) {
     const rSum = applyDrawMargin(modelsMap['kitsune-rich-v1'], dm);
     qCards.push(`<button type="button" class="quick-card" onclick="selectResultModel('kitsune-rich-v1')">
+      ${modelIconHtml('kitsune-rich-v1')}
       <div class="odd-title">1X2 · Kitsune Rich v1</div>
       <div class="stat-v">${esc(rSum.balanced_label)}</div>
       <div class="odd-prob">%${(rSum.p_home*100).toFixed(0)} / %${(rSum.p_draw*100).toFixed(0)} / %${(rSum.p_away*100).toFixed(0)}</div>
     </button>`);
   }
-  if (modelsMap['kitsune-ou-v1']) {
-    const ouSum = modelsMap['kitsune-ou-v1'];
-    qCards.push(`<button type="button" class="quick-card" onclick="selectResultModel('kitsune-ou-v1')">
-      <div class="odd-title">Alt/Üst · Kitsune Alt/Üst v1</div>
+  if (modelsMap['kitsune-pulse-v1']) {
+    const ouSum = modelsMap['kitsune-pulse-v1'];
+    qCards.push(`<button type="button" class="quick-card" onclick="selectResultModel('kitsune-pulse-v1')">
+      ${modelIconHtml('kitsune-pulse-v1')}
+      <div class="odd-title">Alt/Üst · Kitsune Pulse v1</div>
       <div class="stat-v">${esc(ouSum.pick_label)} (${esc(ouSum.pick)})</div>
       <div class="odd-prob">2.5Ü %${(ouSum.p_over*100).toFixed(1)} · 2.5A %${(ouSum.p_under*100).toFixed(1)}</div>
     </button>`);
   }
-  if (modelsMap['kitsune-goal-range-v1']) {
-    const grSum = modelsMap['kitsune-goal-range-v1'];
+  if (modelsMap['kitsune-spectrum-v1']) {
+    const grSum = modelsMap['kitsune-spectrum-v1'];
     const p12 = grSum.popular_ranges?.['1-2']?.prob;
     const p02 = grSum.popular_ranges?.['0-2']?.prob;
-    qCards.push(`<button type="button" class="quick-card" onclick="selectResultModel('kitsune-goal-range-v1')">
-      <div class="odd-title">Gol Aralığı · Kitsune v1</div>
+    qCards.push(`<button type="button" class="quick-card" onclick="selectResultModel('kitsune-spectrum-v1')">
+      ${modelIconHtml('kitsune-spectrum-v1')}
+      <div class="odd-title">Gol Aralığı · Kitsune Spectrum v1</div>
       <div class="stat-v">${esc(grSum.pick_label)} (%${(grSum.pick_prob*100).toFixed(1)})</div>
       <div class="odd-prob">1-2: %${p12 ? (p12*100).toFixed(1) : '-'} · 0-2: %${p02 ? (p02*100).toFixed(1) : '-'}</div>
     </button>`);
   }
-  if (modelsMap['kitsune-btts-v1']) {
-    const btSum = modelsMap['kitsune-btts-v1'];
-    qCards.push(`<button type="button" class="quick-card" onclick="selectResultModel('kitsune-btts-v1')">
-      <div class="odd-title">KG Var/Yok · Kitsune v1</div>
+  if (modelsMap['kitsune-sync-v1']) {
+    const btSum = modelsMap['kitsune-sync-v1'];
+    qCards.push(`<button type="button" class="quick-card" onclick="selectResultModel('kitsune-sync-v1')">
+      ${modelIconHtml('kitsune-sync-v1')}
+      <div class="odd-title">KG Var/Yok · Kitsune Sync v1</div>
       <div class="stat-v">${esc(btSum.pick_label)} (%${(btSum.pick_prob*100).toFixed(1)})</div>
       <div class="odd-prob">Var %${(btSum.p_yes*100).toFixed(1)} · Yok %${(btSum.p_no*100).toFixed(1)}</div>
     </button>`);
@@ -870,6 +795,20 @@ function renderPrediction(data, overrideDm = null) {
   renderLineup(data.lineup, lineupBase, kf);
 }
 
+function playerAvatarHtml(player) {
+  const words = String(player.name || '').trim().split(/\s+/).filter(Boolean);
+  const initials = (words.length > 1 ? words[0][0] + words[words.length - 1][0] : words[0]?.[0] || '?').toUpperCase();
+  let photoUrl = '';
+  try {
+    const url = new URL(player.photo_url);
+    if (url.protocol === 'https:' || url.protocol === 'http:') photoUrl = url.href;
+  } catch (e) {}
+  const image = photoUrl
+    ? `<img src="${esc(photoUrl)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.remove()" />`
+    : '';
+  return `<span class="player-avatar" aria-hidden="true"><span>${esc(initials)}</span>${image}</span>`;
+}
+
 function renderLineup(lineup, richRaw, kf) {
   const card = document.getElementById('lineupCard');
   if (!lineup || lineup.status === 'bilinmiyor') {
@@ -879,10 +818,7 @@ function renderLineup(lineup, richRaw, kf) {
   card.classList.remove('hidden');
   const statusText = lineup.status === 'resmi' ? 'Resmi Kadro' : 'Tahmini Kadro';
   const customNote = lineup.is_custom ? ' · Düzenlendi' : '';
-  const baseNote = (richRaw.base_p_home !== undefined)
-    ? ` · Baz: %${(richRaw.base_p_home*100).toFixed(1)} / %${(richRaw.base_p_draw*100).toFixed(1)} / %${(richRaw.base_p_away*100).toFixed(1)}`
-    : '';
-  document.getElementById('lineupMeta').textContent = statusText + customNote + baseNote;
+  document.getElementById('lineupMeta').textContent = statusText + customNote;
 
   const hm = lineup.home?.metrics || {};
   const am = lineup.away?.metrics || {};
@@ -902,9 +838,12 @@ function renderLineup(lineup, richRaw, kf) {
       : `11:${p.starts} · G:${p.goals} · A:${p.assists}`;
     return `<div class="pl-row">
       <span class="pl-pos">${esc(p.pos_group)}</span>
-      <div style="min-width:0;">
-        <div class="pl-name">${esc(p.name)}</div>
-        <div class="pl-meta">${esc(subMeta)}</div>
+      <div class="pl-identity">
+        ${playerAvatarHtml(p)}
+        <div class="pl-text">
+          <div class="pl-name">${esc(p.name)}</div>
+          <div class="pl-meta">${esc(subMeta)}</div>
+        </div>
       </div>
       <span class="pl-rate">${Number(p.rating).toFixed(1)}</span>
       <select class="pl-role" data-side="${side}" data-pid="${esc(p.player_id)}">

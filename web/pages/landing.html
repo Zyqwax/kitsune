@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Kitsune — Futbola verilerle bak</title>
+  <meta name="description" content="Maçını seç, veriye dayalı futbol tahminlerini sade bir ekranda keşfet. Kitsune'yi üye olmadan dene." />
+  <meta name="robots" content="index, follow" />
+  <meta name="theme-color" content="#14110F" />
+  <meta property="og:type" content="website" />
+  <meta property="og:locale" content="tr_TR" />
+  <meta property="og:site_name" content="Kitsune" />
+  <meta property="og:title" content="Kitsune — Futbola verilerle bak" />
+  <meta property="og:description" content="Maçını seç, veriye dayalı futbol tahminlerini keşfet." />
+  <meta name="twitter:card" content="summary" />
+  <meta name="twitter:title" content="Kitsune — Futbola verilerle bak" />
+  <meta name="twitter:description" content="Maçını seç, veriye dayalı futbol tahminlerini keşfet." />
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <script type="application/ld+json">
+  {"@context":"https://schema.org","@type":"WebApplication","name":"Kitsune","applicationCategory":"SportsApplication","operatingSystem":"Web","inLanguage":"tr","description":"Veriye dayalı futbol tahminleri."}
+  </script>
+  <link rel="stylesheet" href="/styles.css" />
+  <link rel="stylesheet" href="/landing.css" />
+</head>
+<body>
+  <div id="landingPage" class="land-wrap">
+    <header class="land-nav">
+      <a href="/" class="brand" aria-label="Kitsune ana sayfa">
+        <span class="brand-mark"><img src="/logo.svg" width="40" height="40" alt="" /></span>
+        kitsune
+      </a>
+      <a href="/app" class="app-link">Uygulamayı aç <span aria-hidden="true">↗</span></a>
+    </header>
+
+    <main class="land-main">
+      <section class="hero" aria-labelledby="heroTitle">
+        <div class="hero-copy">
+          <h1 id="heroTitle">Maçı seç.<br /><span>Tahmini gör.</span></h1>
+          <p>Futbol maçları için veriye dayalı tahminler, sade bir ekranda.</p>
+          <a href="/app" class="btn hero-button">Tahminlere başla <span aria-hidden="true">→</span></a>
+          <span class="guest-note">Üye olmadan deneyebilirsin.</span>
+        </div>
+        <div class="hero-mark" aria-hidden="true">
+          <img src="/logo.svg" width="260" height="260" alt="" />
+        </div>
+      </section>
+
+      <section class="models-section" aria-labelledby="modelsTitle">
+        <h2 id="modelsTitle">Modeller</h2>
+        <ul class="model-list">
+          <li class="model-card">
+            <img class="model-symbol" src="/model-icons/rich.svg" width="52" height="52" alt="" />
+            <div><h3>Rich</h3><p>Çok yönlü maç tahmini</p></div>
+          </li>
+          <li class="model-card">
+            <img class="model-symbol" src="/model-icons/elo.svg" width="52" height="52" alt="" />
+            <div><h3>Elo</h3><p>Takım gücüne göre maç sonucu</p></div>
+          </li>
+          <li class="model-card">
+            <img class="model-symbol" src="/model-icons/pulse.svg" width="52" height="52" alt="" />
+            <div><h3>Pulse</h3><p>Maç ve takım Alt/Üst</p></div>
+          </li>
+          <li class="model-card">
+            <img class="model-symbol" src="/model-icons/spectrum.svg" width="52" height="52" alt="" />
+            <div><h3>Spectrum</h3><p>Toplam gol aralığı</p></div>
+          </li>
+          <li class="model-card">
+            <img class="model-symbol" src="/model-icons/sync.svg" width="52" height="52" alt="" />
+            <div><h3>Sync</h3><p>Karşılıklı gol olasılığı</p></div>
+          </li>
+        </ul>
+      </section>
+    </main>
+  </div>
+</body>
+</html>

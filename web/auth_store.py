@@ -14,6 +14,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from kitsune.model_names import normalize_prediction_models
+
 GUEST_DAILY_LIMIT = 3
 USER_DAILY_LIMIT = 20
 ADMIN_DAILY_LIMIT = 9999
@@ -352,7 +354,7 @@ class AuthAndQuotaStore:
         out: list[dict[str, Any]] = []
         for r in rows:
             try:
-                payload = json.loads(r[10])
+                payload = normalize_prediction_models(json.loads(r[10]))
             except Exception:
                 payload = None
             out.append(

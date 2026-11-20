@@ -117,6 +117,21 @@ def _normalize_iso_utc(raw_date: str) -> str:
     return s
 
 
+def _player_photo_url(athlete: dict[str, Any]) -> str:
+    """Prefer the provider photo, then try ESPN's numeric player-ID image path."""
+    headshot = athlete.get("headshot")
+    raw = headshot.get("href", "") if isinstance(headshot, dict) else headshot
+    if isinstance(raw, str):
+        url = raw.strip()
+        parsed = urllib.parse.urlparse(url)
+        if parsed.scheme == "https" and parsed.netloc:
+            return url
+    player_id = str(athlete.get("id") or "")
+    if player_id.isascii() and player_id.isdigit():
+        return f"https://a.espncdn.com/i/headshots/soccer/players/full/{player_id}.png"
+    return ""
+
+
 def _athlete_stat_map(athlete: dict[str, Any]) -> dict[str, float]:
     stats_out: dict[str, float] = {}
     cats = athlete.get("statistics", {}).get("splits", {}).get("categories", [])
@@ -461,6 +476,7 @@ class LiveFixtureAndSquadFeed:
                 {
                     "player_id": pid,
                     "name": name,
+                    "photo_url": _player_photo_url(ath),
                     "jersey": str(ath.get("jersey") or ""),
                     "position": pos_abbr or pos_group,
                     "pos_group": pos_group,
@@ -662,6 +678,11 @@ class LiveFixtureAndSquadFeed:
                     "red_cards": 0,
                     "rating": pos_priors.get(pg, 60.0),
                 }
+            # An official entry may supply a newer photo than the team roster.
+            photo_url = _player_photo_url(ath)
+            if photo_url and (ath.get("headshot") or not p_obj.get("photo_url")):
+                p_obj["photo_url"] = photo_url
+            p_obj.setdefault("photo_url", "")
             used.add(p_obj["player_id"])
             if entry.get("starter"):
                 starters.append(p_obj)

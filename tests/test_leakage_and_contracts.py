@@ -784,8 +784,23 @@ def test_openai_compatible_api_and_webui_endpoints(tmp_path) -> None:
     try:
         base = f"http://127.0.0.1:{port}"
         with urllib.request.urlopen(f"{base}/") as r:
+            landing_html = r.read().decode("utf-8")
+            assert r.status == 200 and 'id="landingPage"' in landing_html
+            assert 'id="appShell"' not in landing_html and 'id="authModal"' not in landing_html
+            assert 'href="/app"' in landing_html and 'Tahminlere başla' in landing_html
+            assert '<script src=' not in landing_html
+            assert 'landingStatsBadge' not in landing_html and 'modelCardsGrid' not in landing_html
+            assert 'Point-in-Time' not in landing_html
+            for slug, name in (("rich", "Rich"), ("elo", "Elo"), ("pulse", "Pulse"), ("spectrum", "Spectrum"), ("sync", "Sync")):
+                assert f'src="/model-icons/{slug}.svg"' in landing_html
+                assert f'<h3>{name}</h3>' in landing_html
+            assert 'src="/app.js"' not in landing_html
+        with urllib.request.urlopen(f"{base}/app") as r:
             html = r.read().decode("utf-8")
             assert r.status == 200 and "Kitsune" in html and "homeList" in html
+            assert 'id="landingPage"' not in html and 'id="appShell" class="app-shell"' in html
+            assert 'href="/"' in html and 'src="/app.js"' in html
+            assert 'src="/landing.js"' not in html
             assert "OpenAI Chat / API Testi" not in html
             assert 'id="modelSel"' not in html and 'id="resultModelTabs"' in html
             assert '<details id="lineupDetails"' in html and '<details id="lineupDetails" open' not in html
@@ -799,11 +814,23 @@ def test_openai_compatible_api_and_webui_endpoints(tmp_path) -> None:
             assert {m["id"] for m in m_json["data"]} == {
                 "kitsune-rich-v1",
                 "kitsune-elo-v1",
-                "kitsune-ou-v1",
-                "kitsune-goal-range-v1",
-                "kitsune-btts-v1",
+                "kitsune-pulse-v1",
+                "kitsune-spectrum-v1",
+                "kitsune-sync-v1",
+            }
+            assert {m["id"]: m["name"] for m in m_json["data"]} == {
+                "kitsune-rich-v1": "Kitsune Rich v1",
+                "kitsune-elo-v1": "Kitsune Elo v1",
+                "kitsune-pulse-v1": "Kitsune Pulse v1",
+                "kitsune-spectrum-v1": "Kitsune Spectrum v1",
+                "kitsune-sync-v1": "Kitsune Sync v1",
             }
             assert all(m.get("predicts") and m.get("description") for m in m_json["data"])
+            for model in m_json["data"]:
+                assert model["icon"].startswith("/model-icons/")
+                with urllib.request.urlopen(f"{base}{model['icon']}") as r:
+                    assert r.headers.get_content_type() == "image/svg+xml"
+                    assert 'viewBox="0 0 100 100"' in r.read().decode("utf-8")
 
         with urllib.request.urlopen(f"{base}/v1/teams?league=T1") as r:
             t_json = json.loads(r.read().decode("utf-8"))
@@ -885,6 +912,7 @@ def test_live_fixtures_and_matchday_lineup_prediction(tmp_path) -> None:
             "id": pid,
             "displayName": name,
             "jersey": pid,
+            "headshot": {"href": f"https://a.espncdn.com/i/headshots/soccer/players/full/{pid}.png"},
             "position": {"abbreviation": pos},
             "statistics": {
                 "splits": {
@@ -989,6 +1017,9 @@ def test_live_fixtures_and_matchday_lineup_prediction(tmp_path) -> None:
     assert lu_exp["status"] == "beklenen"
     assert len(lu_exp["home"]["starters"]) == 11
     assert len(lu_exp["home"]["bench"]) >= 4
+    for side in ("home", "away"):
+        for player in lu_exp[side]["starters"] + lu_exp[side]["bench"]:
+            assert player["photo_url"].endswith(f"/{player['player_id']}.png")
 
     lu_off = feed.get_match_lineup(
         event_id="ev_official",
@@ -1001,6 +1032,7 @@ def test_live_fixtures_and_matchday_lineup_prediction(tmp_path) -> None:
     )
     assert lu_off["status"] == "resmi"
     assert lu_off["home"]["formation"] == "4-2-3-1"
+    assert all(p["photo_url"] for p in lu_off["home"]["starters"])
 
     # Yildiz oyunculari ilk 11'den cikarinca ev sahibi olasiligi dusmeli
     base_p = np.array([0.25, 0.25, 0.50])
@@ -1212,12 +1244,16 @@ def test_auth_quota_limits_and_history_persistence(tmp_path) -> None:
         base = f"http://127.0.0.1:{port}"
         with urllib.request.urlopen(f"{base}/") as r:
             html = r.read().decode("utf-8")
-            assert "landingPage" in html and "screenSelect" in html and "screenPredict" in html and "newPredictionTopBtn" in html
+            assert "landingPage" in html and "screenSelect" not in html and "screenPredict" not in html
             assert 'rel="manifest"' in html and 'property="og:title"' in html and "application/ld+json" in html
 
         for asset_path, expected_substr in (
-            ("/favicon.svg", "<svg"),
-            ("/styles.css", ".app-shell"),
+            ("/favicon.svg", "#E8642C"),
+            ("/logo.svg", "12,14 36,32"),
+            ("/styles.css", "--accent:"),
+            ("/landing.css", ".land-wrap"),
+            ("/app.css", ".app-shell"),
+            ("/shared.js", "function esc"),
             ("/app.js", "renderPrediction"),
             ("/robots.txt", "Sitemap:"),
             ("/sitemap.xml", "<urlset"),
@@ -1226,8 +1262,21 @@ def test_auth_quota_limits_and_history_persistence(tmp_path) -> None:
             with urllib.request.urlopen(f"{base}{asset_path}") as r:
                 assert r.status == 200 and expected_substr in r.read().decode("utf-8")
 
-        with urllib.request.urlopen(f"{base}/app") as r:
-            assert r.status == 200
+        with urllib.request.urlopen(f"{base}/manifest.webmanifest") as r:
+            manifest = json.loads(r.read().decode("utf-8"))
+            assert manifest["background_color"] == "#14110F"
+            assert manifest["theme_color"] == "#E8642C"
+        for font in ("latin", "latin-ext"):
+            with urllib.request.urlopen(f"{base}/fonts/space-grotesk-{font}.woff2") as r:
+                assert r.headers.get_content_type() == "font/woff2"
+                assert r.read(4) == b"wOF2"
+
+        for app_path in ("/app", "/app/"):
+            with urllib.request.urlopen(f"{base}{app_path}") as r:
+                app_html = r.read().decode("utf-8")
+                assert r.status == 200
+                assert "screenSelect" in app_html and "screenPredict" in app_html
+                assert "newPredictionTopBtn" in app_html and "landingPage" not in app_html
 
         with urllib.request.urlopen(f"{base}/v1/models") as r:
             m_data = json.loads(r.read().decode("utf-8"))["data"]
@@ -1471,19 +1520,24 @@ def test_over_under_and_goal_range_models_and_api(tmp_path) -> None:
         )
         with urllib.request.urlopen(req_p) as r:
             p_json = json.loads(r.read().decode("utf-8"))
-            assert "kitsune-ou-v1" in p_json["models"]
-            assert "kitsune-goal-range-v1" in p_json["models"]
-            assert "kitsune-btts-v1" in p_json["models"]
-            assert p_json["models"]["kitsune-ou-v1"]["primary_line"] == "2.5"
-            assert "0.5" in p_json["models"]["kitsune-ou-v1"]["team_lines"]["home"]
-            assert "1-2" in p_json["models"]["kitsune-goal-range-v1"]["popular_ranges"]
-            assert p_json["models"]["kitsune-btts-v1"]["pick"] in {"KG Var", "KG Yok"}
+            assert "kitsune-pulse-v1" in p_json["models"]
+            assert "kitsune-spectrum-v1" in p_json["models"]
+            assert "kitsune-sync-v1" in p_json["models"]
+            assert p_json["models"]["kitsune-pulse-v1"]["primary_line"] == "2.5"
+            assert "0.5" in p_json["models"]["kitsune-pulse-v1"]["team_lines"]["home"]
+            assert "1-2" in p_json["models"]["kitsune-spectrum-v1"]["popular_ranges"]
+            assert p_json["models"]["kitsune-sync-v1"]["pick"] in {"KG Var", "KG Yok"}
+            for model_id in ("kitsune-pulse-v1", "kitsune-spectrum-v1", "kitsune-sync-v1"):
+                assert p_json["models"][model_id]["model"] == model_id
             assert p_json["key_features"]["expected_total_goals"] > 0.0
 
         for mdl, expected_txt in (
-            ("kitsune-ou-v1", "Ev/Dep 0.5 & 1.5 A/Ü"),
-            ("kitsune-goal-range-v1", "Gol Aralığı"),
-            ("kitsune-btts-v1", "Karşılıklı Gol"),
+            ("kitsune-pulse-v1", "Ev/Dep 0.5 & 1.5 A/Ü"),
+            ("kitsune-spectrum-v1", "Gol Aralığı"),
+            ("kitsune-sync-v1", "Karşılıklı Gol"),
+            ("kitsune-ou-v1", "Kitsune Pulse v1"),
+            ("kitsune-goal-range-v1", "Kitsune Spectrum v1"),
+            ("kitsune-btts-v1", "Kitsune Sync v1"),
         ):
             req_c = urllib.request.Request(
                 f"{base}/v1/chat/completions",
@@ -1498,8 +1552,53 @@ def test_over_under_and_goal_range_models_and_api(tmp_path) -> None:
             )
             with urllib.request.urlopen(req_c) as r:
                 c_json = json.loads(r.read().decode("utf-8"))
-                assert c_json["model"] == mdl
+                from kitsune.model_names import canonical_model_id
+                assert c_json["model"] == canonical_model_id(mdl)
                 assert expected_txt in c_json["choices"][0]["message"]["content"]
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+def test_legacy_model_names_in_history(tmp_path) -> None:
+    """Old saved predictions expose canonical IDs without changing numeric results."""
+    from web.auth_store import AuthAndQuotaStore
+    from kitsune.model_names import LEGACY_MODEL_IDS
+
+    store = AuthAndQuotaStore(db_path=tmp_path / "history.sqlite")
+    actor = store.resolve_actor(guest_id="rename-test")
+    old_models = {
+        old_id: {"model": old_id, "pick_prob": 0.75}
+        for old_id in LEGACY_MODEL_IDS
+    }
+    store.save_prediction(actor, {"models": old_models})
+    payload = store.list_history(actor)[0]["payload"]
+    assert set(payload["models"]) == set(LEGACY_MODEL_IDS.values())
+    for model_id, result in payload["models"].items():
+        assert result == {"model": model_id, "pick_prob": 0.75}
+    assert set(old_models) == set(LEGACY_MODEL_IDS)
+
+
+def test_player_photos_and_official_roster_fallbacks(tmp_path) -> None:
+    from kitsune.data.live_feed import LiveFixtureAndSquadFeed, _player_photo_url
+
+    photo = "https://a.espncdn.com/i/headshots/soccer/players/full/142200.png"
+    assert _player_photo_url({"id": "142200"}) == photo
+    assert _player_photo_url({"id": "unknown"}) == ""
+    assert _player_photo_url({"headshot": {"href": "javascript:alert(1)"}}) == ""
+    assert _player_photo_url({"headshot": {"href": photo}}) == photo
+    feed = LiveFixtureAndSquadFeed(cache_dir=tmp_path)
+    rated = [{"player_id": "142200", "name": "Harry Kane", "pos_group": "FWD", "rating": 80., "photo_url": photo}]
+    official = "https://a.espncdn.com/i/headshots/soccer/players/full/official.png"
+    entries = [
+        {"starter": True, "athlete": {"id": "142200", "displayName": "Harry Kane", "headshot": {"href": official}}},
+        {"starter": False, "athlete": {"id": "236721", "displayName": "Alphonso Davies"}},
+        {"starter": False, "athlete": {"id": "unknown", "displayName": "Unknown Player"}},
+    ]
+    starters, bench, _ = feed._apply_official_roster(entries, rated)
+    assert starters[0]["photo_url"] == official
+    assert bench[0]["photo_url"].endswith("/236721.png")
+    assert bench[1]["photo_url"] == ""
+    # Applying an official entry without a photo preserves the roster photo.
+    entries[0]["athlete"].pop("headshot")
+    assert feed._apply_official_roster(entries[:1], rated)[0][0]["photo_url"] == photo

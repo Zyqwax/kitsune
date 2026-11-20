@@ -17,10 +17,21 @@ from web.service import AVAILABLE_MODELS, KitsuneAPIService, _default_auth_db_pa
 PAGES_DIR = Path(__file__).resolve().parent / "pages"
 
 _STATIC_ROUTES: dict[str, tuple[str, str]] = {
-    "/": ("index.html", "text/html; charset=utf-8"),
-    "/app": ("index.html", "text/html; charset=utf-8"),
+    "/": ("landing.html", "text/html; charset=utf-8"),
+    "/app": ("app.html", "text/html; charset=utf-8"),
     "/styles.css": ("styles.css", "text/css; charset=utf-8"),
+    "/landing.css": ("landing.css", "text/css; charset=utf-8"),
+    "/app.css": ("app.css", "text/css; charset=utf-8"),
+    "/shared.js": ("shared.js", "application/javascript; charset=utf-8"),
     "/app.js": ("app.js", "application/javascript; charset=utf-8"),
+    "/model-icons/rich.svg": ("model-icons/rich.svg", "image/svg+xml; charset=utf-8"),
+    "/model-icons/elo.svg": ("model-icons/elo.svg", "image/svg+xml; charset=utf-8"),
+    "/model-icons/pulse.svg": ("model-icons/pulse.svg", "image/svg+xml; charset=utf-8"),
+    "/model-icons/spectrum.svg": ("model-icons/spectrum.svg", "image/svg+xml; charset=utf-8"),
+    "/model-icons/sync.svg": ("model-icons/sync.svg", "image/svg+xml; charset=utf-8"),
+    "/logo.svg": ("logo.svg", "image/svg+xml; charset=utf-8"),
+    "/fonts/space-grotesk-latin.woff2": ("fonts/space-grotesk-latin.woff2", "font/woff2"),
+    "/fonts/space-grotesk-latin-ext.woff2": ("fonts/space-grotesk-latin-ext.woff2", "font/woff2"),
     "/favicon.svg": ("favicon.svg", "image/svg+xml; charset=utf-8"),
     "/favicon.ico": ("favicon.svg", "image/svg+xml; charset=utf-8"),
 }
@@ -141,8 +152,8 @@ def create_http_server(service: KitsuneAPIService, host: str = "127.0.0.1", port
                     "start_url": "/app",
                     "scope": "/",
                     "display": "standalone",
-                    "background_color": "#0b0f0e",
-                    "theme_color": "#c4ef75",
+                    "background_color": "#14110F",
+                    "theme_color": "#E8642C",
                     "lang": "tr",
                     "icons": [{"src": "/favicon.svg", "sizes": "any", "type": "image/svg+xml"}],
                 }
@@ -180,6 +191,7 @@ def create_http_server(service: KitsuneAPIService, host: str = "127.0.0.1", port
                                 "created": 1763490000,
                                 "owned_by": m["owned_by"],
                                 "name": m["name"],
+                                "icon": m["icon"],
                                 "predicts": m.get("predicts", ""),
                                 "tagline": m["tagline"],
                                 "badge": m["badge"],

@@ -1,0 +1,42 @@
+/* A short introduction using the shared dark Kitsune identity. */
+.land-wrap { min-height:100vh; min-height:100dvh; background:var(--bg); }
+.land-nav { max-width:1120px; margin:0 auto; padding:28px 32px; display:flex; align-items:center; justify-content:space-between; gap:20px; }
+.app-link { display:inline-flex; align-items:center; gap:14px; color:var(--muted); text-decoration:none; font-size:.88rem; font-weight:500; }
+.app-link:hover { color:var(--text); }
+.app-link span { color:var(--accent-text); font-size:1.2rem; }
+.land-main { max-width:1120px; margin:0 auto; padding:0 32px 48px; }
+.hero { display:grid; grid-template-columns:minmax(0,1.4fr) minmax(0,1fr); align-items:center; gap:60px; padding:76px 0 88px; }
+.hero-copy { min-width:0; }
+.hero h1 { font-size:clamp(3.5rem,6.2vw,5.5rem); font-weight:700; letter-spacing:-.065em; line-height:1.04; }
+.hero h1 span { color:var(--orange); }
+.hero-copy > p { max-width:350px; margin:24px 0 30px; color:var(--muted); font-size:1.08rem; line-height:1.65; }
+.hero-button { padding:15px 22px; border-radius:12px; font-weight:700; }
+.hero-button span { display:inline-block; margin-left:22px; }
+.guest-note { display:block; margin-top:13px; color:var(--muted); font-size:.78rem; }
+.hero-mark { display:grid; place-items:center; aspect-ratio:1; width:100%; max-width:340px; justify-self:end; border:1px solid var(--border); border-radius:32px; background:var(--surface-deep); }
+.hero-mark img { width:76%; height:auto; }
+.models-section { padding-top:28px; border-top:1px solid var(--border); }
+.models-section > h2 { font-size:1.05rem; font-weight:500; }
+.model-list { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:12px; list-style:none; margin:20px 0 0; padding:0; }
+.model-card { display:flex; flex-direction:column; align-items:flex-start; gap:14px; min-width:0; padding:18px 15px; background:var(--surface-deep); border:1px solid var(--border); border-radius:16px; }
+.model-card h3 { margin:0 0 6px; font-size:1.05rem; font-weight:700; letter-spacing:-.02em; }
+.model-card p { margin:0; color:var(--muted); font-size:.78rem; line-height:1.5; }
+@media (max-width:860px) {
+  .hero { gap:28px; padding:64px 0 68px; }
+  .hero h1 { font-size:3.6rem; }
+  .model-list { grid-template-columns:repeat(3,minmax(0,1fr)); }
+}
+@media (max-width:600px) {
+  .land-nav { padding:22px 22px; gap:14px; }
+  .brand { font-size:1.5rem; gap:7px; }
+  .brand-mark { width:34px; height:34px; flex-basis:34px; }
+  .app-link { font-size:.8rem; gap:7px; }
+  .land-main { padding:0 24px 36px; }
+  .hero { display:block; padding:48px 0 46px; }
+  .hero h1 { font-size:clamp(3rem,12vw,4rem); }
+  .hero-copy > p { font-size:1rem; margin:20px 0 25px; }
+  .hero-mark { display:none; }
+  .model-list { grid-template-columns:1fr; gap:10px; margin-top:16px; }
+  .model-card { flex-direction:row; align-items:center; gap:14px; padding:14px; }
+  .model-card h3 { margin-bottom:3px; }
+}

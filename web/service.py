@@ -18,6 +18,7 @@ import pandas as pd
 
 from web.auth_store import AuthAndQuotaStore
 from kitsune.config import ALL_LEAGUES, CLASSES
+from kitsune.model_names import canonical_model_id
 from kitsune.data.ingestion import _canonical_team_id
 from kitsune.data.live_feed import ESPN_LEAGUE_SLUGS, LiveFixtureAndSquadFeed, apply_squad_probability_shift
 from kitsune.data.schema import LineupStatus
@@ -32,6 +33,7 @@ from kitsune.models.rich_model import EXPANDED_FEATURE_COLS, RichTabularModel
 AVAILABLE_MODELS: tuple[dict[str, Any], ...] = (
     {
         "id": "kitsune-rich-v1",
+        "icon": "/model-icons/rich.svg",
         "object": "model",
         "owned_by": "kitsune",
         "name": "Kitsune Rich v1",
@@ -40,7 +42,7 @@ AVAILABLE_MODELS: tuple[dict[str, Any], ...] = (
         "badge": "Önerilen",
         "version": "v1.4",
         "architecture": "LightGBM + Kadro Elo Kayması",
-        "accent": "#c4ef75",
+        "accent": "#E8642C",
         "description": (
             "Ligler arası kalibreli Elo puanlarını, üstel ağırlıklı gol/şut/kart formunu, "
             "ilk yarı ve ikinci yarı ivmesini, kafa kafaya (H2H) geçmişini ve maç günü "
@@ -55,6 +57,7 @@ AVAILABLE_MODELS: tuple[dict[str, Any], ...] = (
     },
     {
         "id": "kitsune-elo-v1",
+        "icon": "/model-icons/elo.svg",
         "object": "model",
         "owned_by": "kitsune",
         "name": "Kitsune Elo v1",
@@ -63,7 +66,7 @@ AVAILABLE_MODELS: tuple[dict[str, Any], ...] = (
         "badge": "Hızlı",
         "version": "v1.2",
         "architecture": "Lojistik Elo + Beraberlik Kalibrasyonu",
-        "accent": "#9fbaf5",
+        "accent": "#E8642C",
         "description": (
             "Takımların lig gücüne göre düzeltilmiş güncel Elo farkı ve beraberlik eğilimi "
             "üzerinden düşük gecikmeli, yorumlanabilir temel 1X2 olasılıkları üretir."
@@ -76,16 +79,17 @@ AVAILABLE_MODELS: tuple[dict[str, Any], ...] = (
         ],
     },
     {
-        "id": "kitsune-ou-v1",
+        "id": "kitsune-pulse-v1",
+        "icon": "/model-icons/pulse.svg",
         "object": "model",
         "owned_by": "kitsune",
-        "name": "Kitsune Alt/Üst v1",
+        "name": "Kitsune Pulse v1",
         "predicts": "Maç Toplam (1.5/2.5/3.5/4.5) ve Ev/Dep Takım (0.5/1.5) Alt / Üst Olasılıkları",
         "tagline": "Maç & Takım Barajları · 2.5Ü / 2.5A · Ev/Dep 0.5 & 1.5 A/Ü",
         "badge": "Alt / Üst",
         "version": "v1.1",
         "architecture": "Poisson Gol Ankrajlı LightGBM + Monoton Baraj Kalibrasyonu",
-        "accent": "#f4cf79",
+        "accent": "#E8642C",
         "description": (
             "Maçtaki beklenen toplam ve takım bazlı golü, hücum/savunma formunu, şut temposunu ve maç günü "
             "kadro etkisini birleştirerek 1.5/2.5/3.5/4.5 maç golü ile Ev/Deplasman 0.5 ve 1.5 Alt/Üst "
@@ -99,16 +103,17 @@ AVAILABLE_MODELS: tuple[dict[str, Any], ...] = (
         ],
     },
     {
-        "id": "kitsune-goal-range-v1",
+        "id": "kitsune-spectrum-v1",
+        "icon": "/model-icons/spectrum.svg",
         "object": "model",
         "owned_by": "kitsune",
-        "name": "Kitsune Gol Aralığı v1",
+        "name": "Kitsune Spectrum v1",
         "predicts": "Toplam Gol Aralığı Olasılıkları (0-1, 1-2, 0-2, 2-3, 2-4, 3-5, 3-6, 4-5, 6+)",
         "tagline": "Toplam Gol Dağılımı · Ayrık & Esnek Gol Aralıkları",
         "badge": "Gol Aralığı",
         "version": "v1.0",
         "architecture": "Çok Sınıflı LightGBM + Poisson Gol Kütle Dağılımı",
-        "accent": "#8ddfae",
+        "accent": "#E8642C",
         "description": (
             "Maçın tam gol sayısı dağılımını (0'dan 6+ gole kadar) tahmin ederek hem standart "
             "ayrık gol aralıklarına (0-1, 2-3, 4-5, 6+) hem de popüler esnek gol aralıklarına "
@@ -122,16 +127,17 @@ AVAILABLE_MODELS: tuple[dict[str, Any], ...] = (
         ],
     },
     {
-        "id": "kitsune-btts-v1",
+        "id": "kitsune-sync-v1",
+        "icon": "/model-icons/sync.svg",
         "object": "model",
         "owned_by": "kitsune",
-        "name": "Kitsune KG Var/Yok v1",
+        "name": "Kitsune Sync v1",
         "predicts": "Karşılıklı Gol Olasılıkları (KG Var / KG Yok) ve 4'lü Takım Gol Senaryoları",
         "tagline": "Karşılıklı Gol · KG Var / KG Yok & Takım Skor Senaryoları",
         "badge": "KG Var / Yok",
         "version": "v1.0",
         "architecture": "Takım Gol Ankrajlı LightGBM + Tutarlı 4 Senaryo Dağılımı",
-        "accent": "#f49b91",
+        "accent": "#E8642C",
         "description": (
             "Ev sahibi ve deplasman takımlarının ayrı ayrı gol atma beklentisini, saha içi gol formunu, "
             "rakip savunma zafiyetlerini ve kaleci/kadro etkisini birleştirerek KG Var / KG Yok olasılıkları, "
@@ -256,6 +262,15 @@ class KitsuneAPIService:
                 if self.btts_model is None and "btts_model" in bundle:
                     self.btts_model = bundle["btts_model"]
                 loaded_train_matches = bundle.get("train_matches")
+
+        # Pickled model instances may still carry the former public version IDs.
+        for model, model_id in (
+            (self.ou_model, "kitsune-pulse-v1"),
+            (self.goal_range_model, "kitsune-spectrum-v1"),
+            (self.btts_model, "kitsune-sync-v1"),
+        ):
+            if model is not None:
+                model.version = model_id
 
         if self.ou_model is not None and not hasattr(self.ou_model, "_home_estimators_"):
             self.ou_model = None
@@ -528,9 +543,9 @@ class KitsuneAPIService:
             "models": {
                 "kitsune-rich-v1": rich_out,
                 "kitsune-elo-v1": elo_out,
-                "kitsune-ou-v1": ou_out,
-                "kitsune-goal-range-v1": gr_out,
-                "kitsune-btts-v1": btts_out,
+                "kitsune-pulse-v1": ou_out,
+                "kitsune-spectrum-v1": gr_out,
+                "kitsune-sync-v1": btts_out,
             },
             "key_features": {
                 "elo_home": _safe_float(row.get("elo_home")),
@@ -636,7 +651,7 @@ class KitsuneAPIService:
         if not user_text:
             raise ValueError("Kullanici mesaji ('role': 'user') bulunamadi.")
 
-        req_model = str(payload.get("model") or "kitsune-rich-v1")
+        req_model = canonical_model_id(str(payload.get("model") or "kitsune-rich-v1"))
         valid_ids = tuple(m["id"] for m in AVAILABLE_MODELS)
         active_model = req_model if req_model in valid_ids else "kitsune-rich-v1"
 
@@ -649,9 +664,9 @@ class KitsuneAPIService:
         alt_1x2_id = "kitsune-rich-v1" if main_1x2_id == "kitsune-elo-v1" else "kitsune-elo-v1"
         primary_1x2 = models_out[main_1x2_id]
         other_1x2 = models_out[alt_1x2_id]
-        ou = models_out["kitsune-ou-v1"]
-        gr = models_out["kitsune-goal-range-v1"]
-        bt = models_out["kitsune-btts-v1"]
+        ou = models_out["kitsune-pulse-v1"]
+        gr = models_out["kitsune-spectrum-v1"]
+        bt = models_out["kitsune-sync-v1"]
         kf = pred["key_features"]
 
         ou_lines_md = "\n".join(
@@ -695,14 +710,14 @@ class KitsuneAPIService:
             f"  - **Standart Tahmin:** **{primary_1x2['argmax_label']}** | **Dengeli Tahmin:** **{primary_1x2['balanced_label']}**\n"
             f"- **Alternatif 1X2 (`{alt_1x2_id}`):** `H={other_1x2['p_home']:.3f}, D={other_1x2['p_draw']:.3f}, A={other_1x2['p_away']:.3f}` "
             f"(Oranlar: `{other_1x2['odds_ms1']:.2f} / {other_1x2['odds_ms0']:.2f} / {other_1x2['odds_ms2']:.2f}`)\n"
-            f"- **Alt / Üst (`kitsune-ou-v1` · Beklenen Gol `{ou['expected_total_goals']:.2f}` · Ana Tahmin: `{ou['pick']}`):**\n"
+            f"- **Kitsune Pulse v1 · Alt / Üst (`kitsune-pulse-v1` · Beklenen Gol `{ou['expected_total_goals']:.2f}` · Ana Tahmin: `{ou['pick']}`):**\n"
             f"{ou_lines_md}\n"
             f"  - **Ev/Dep 0.5 & 1.5 A/Ü:** {team_ou_md}\n"
-            f"- **Karşılıklı Gol (`kitsune-btts-v1` · Tahmin: `{bt['pick']}` / `{bt['pick_code']}`):**\n"
+            f"- **Kitsune Sync v1 · Karşılıklı Gol (`kitsune-sync-v1` · Tahmin: `{bt['pick']}` / `{bt['pick_code']}`):**\n"
             f"  - **KG Var:** `%{bt['p_yes']*100:.1f}` (Oran: **{bt['odds_yes']:.2f}**) | "
             f"**KG Yok:** `%{bt['p_no']*100:.1f}` (Oran: **{bt['odds_no']:.2f}**)\n"
             f"  - **Gol Senaryoları:** {sc_md}\n"
-            f"- **Gol Aralığı (`kitsune-goal-range-v1` · Ana Aralık: `{gr['pick_label']}` `%{gr['pick_prob']*100:.1f}`):**\n"
+            f"- **Kitsune Spectrum v1 · Gol Aralığı (`kitsune-spectrum-v1` · Ana Aralık: `{gr['pick_label']}` `%{gr['pick_prob']*100:.1f}`):**\n"
             f"  - **Ayrık Aralıklar:** {disjoint_md}\n"
             f"  - **Popüler Esnek Aralıklar:** {pop_md}\n"
             f"- **Özet Veriler:** Elo `{kf['elo_home']:.0f}` vs `{kf['elo_away']:.0f}` "
