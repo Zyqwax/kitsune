@@ -18,6 +18,7 @@ from kitsune.features.elo_form import PointInTimeElo, PointInTimeTeamForm
 from kitsune.features.elo_resolver import EloAndFormResolver
 from kitsune.features.squad_context import ContextAndMarketFeatureBuilder
 from kitsune.models.baselines import EloProbabilityModel
+from kitsune.models.goals import BttsModel, GoalRangeModel, OverUnderModel
 from kitsune.models.rich_model import EXPANDED_FEATURE_COLS, RichTabularModel
 
 
@@ -83,9 +84,15 @@ def main() -> None:
     rich_model = RichTabularModel(feature_cols=EXPANDED_FEATURE_COLS, use_lightgbm=True, n_estimators=80).fit(
         train_ds, train_ds["result_label"]
     )
+    ou_model = OverUnderModel(feature_cols=EXPANDED_FEATURE_COLS, use_lightgbm=True).fit(train_ds)
+    gr_model = GoalRangeModel(feature_cols=EXPANDED_FEATURE_COLS, use_lightgbm=True).fit(train_ds)
+    btts_model = BttsModel(feature_cols=EXPANDED_FEATURE_COLS, use_lightgbm=True).fit(train_ds)
 
     p_elo = elo_model.predict_proba_adh(target_df)[0]
     p_rich = rich_model.predict_proba_adh(target_df)[0]
+    ou_pred = ou_model.predict_ou(target_df)[0]
+    gr_pred = gr_model.predict_ranges(target_df)[0]
+    btts_pred = btts_model.predict_btts(target_df)[0]
 
     print(f"\nMac: {meta['home_team_id']} vs {meta['away_team_id']} ({args.league}, kesim: {meta['cutoff_at']})")
     print(
@@ -102,6 +109,39 @@ def main() -> None:
             f"  {m_name:24s} | H={ph:.3f} D={pd_:.3f} A={pa:.3f} | "
             f"Oran MS1={1.0/max(ph,1e-6):.2f} MS0={1.0/max(pd_,1e-6):.2f} MS2={1.0/max(pa,1e-6):.2f} | Tahmin={pred}"
         )
+
+    ou_summary = " | ".join(
+        f"{ln}U={ou_pred['lines'][ln]['p_over']:.3f}/{ln}A={ou_pred['lines'][ln]['p_under']:.3f}"
+        for ln in ("1.5", "2.5", "3.5")
+    )
+    print(
+        f"  {'OverUnder (1.5/2.5/3.5)':24s} | BeklenenGol={ou_pred['expected_total_goals']:.2f} | "
+        f"{ou_summary} | Tahmin={ou_pred['pick']}"
+    )
+    tl = ou_pred.get("team_lines") or {}
+    team_ou_summary = " | ".join(
+        f"{tl[sk][ln]['over_code']}={tl[sk][ln]['p_over']:.3f}/{tl[sk][ln]['under_code']}={tl[sk][ln]['p_under']:.3f}"
+        for sk in ("home", "away")
+        for ln in ("0.5", "1.5")
+        if ln in (tl.get(sk) or {})
+    )
+    print(
+        f"  {'Team O/U (Ev/Dep 0.5-1.5)':24s} | EvExp={ou_pred['expected_home_goals']:.2f} DepExp={ou_pred['expected_away_goals']:.2f} | "
+        f"{team_ou_summary}"
+    )
+    print(
+        f"  {'BTTS (KG Var/Yok)':24s} | Var={btts_pred['p_yes']:.3f} (Oran={btts_pred['odds_yes']:.2f}) | "
+        f"Yok={btts_pred['p_no']:.3f} (Oran={btts_pred['odds_no']:.2f}) | Tahmin={btts_pred['pick']}"
+    )
+    dj_summary = " ".join(
+        f"{rng}={obj['prob']:.3f}" for rng, obj in gr_pred["disjoint_ranges"].items()
+    )
+    pop_summary = " ".join(
+        f"{rng}={gr_pred['popular_ranges'][rng]['prob']:.3f}" for rng in ("1-2", "0-2", "3-6")
+    )
+    print(
+        f"  {'GoalRange (Aralik)':24s} | {dj_summary} | Esnek: {pop_summary} | Tahmin={gr_pred['pick']}"
+    )
 
 
 if __name__ == "__main__":

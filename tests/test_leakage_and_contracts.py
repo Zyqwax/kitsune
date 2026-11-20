@@ -787,6 +787,8 @@ def test_openai_compatible_api_and_webui_endpoints(tmp_path) -> None:
             html = r.read().decode("utf-8")
             assert r.status == 200 and "Kitsune" in html and "homeList" in html
             assert "OpenAI Chat / API Testi" not in html
+            assert 'id="modelSel"' not in html and 'id="resultModelTabs"' in html
+            assert '<details id="lineupDetails"' in html and '<details id="lineupDetails" open' not in html
 
         with urllib.request.urlopen(f"{base}/health") as r:
             h_json = json.loads(r.read().decode("utf-8"))
@@ -794,7 +796,14 @@ def test_openai_compatible_api_and_webui_endpoints(tmp_path) -> None:
 
         with urllib.request.urlopen(f"{base}/v1/models") as r:
             m_json = json.loads(r.read().decode("utf-8"))
-            assert {m["id"] for m in m_json["data"]} == {"kitsune-rich-v1", "kitsune-elo-v1"}
+            assert {m["id"] for m in m_json["data"]} == {
+                "kitsune-rich-v1",
+                "kitsune-elo-v1",
+                "kitsune-ou-v1",
+                "kitsune-goal-range-v1",
+                "kitsune-btts-v1",
+            }
+            assert all(m.get("predicts") and m.get("description") for m in m_json["data"])
 
         with urllib.request.urlopen(f"{base}/v1/teams?league=T1") as r:
             t_json = json.loads(r.read().decode("utf-8"))
@@ -1220,7 +1229,10 @@ def test_auth_quota_limits_and_history_persistence(tmp_path) -> None:
 
         with urllib.request.urlopen(f"{base}/v1/models") as r:
             m_data = json.loads(r.read().decode("utf-8"))["data"]
-            assert all(m.get("name") and m.get("tagline") and m.get("description") and m.get("capabilities") for m in m_data)
+            assert all(
+                m.get("name") and m.get("predicts") and m.get("tagline") and m.get("description") and m.get("capabilities")
+                for m in m_data
+            )
 
         guest_hdr = {"X-Guest-Id": "guest-test-1"}
         req_st = urllib.request.Request(f"{base}/v1/auth/status", headers=guest_hdr)
@@ -1286,6 +1298,206 @@ def test_auth_quota_limits_and_history_persistence(tmp_path) -> None:
         with urllib.request.urlopen(req_login) as r:
             log_out = json.loads(r.read().decode("utf-8"))
             assert len(log_out["history"]) == 4 and log_out["remaining"] == 19
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_over_under_and_goal_range_models_and_api(tmp_path) -> None:
+    """Alt/Ust (1.5/2.5/3.5/4.5) ve Gol Araligi (0-1, 1-2, 0-2, 2-3, 3-6, 4-5, 6+) modelleri ve API uclari."""
+    import json
+    import threading
+    import urllib.request
+
+    from kitsune.api.server import KitsuneAPIService, create_http_server
+    from kitsune.models.goals import BttsModel, GoalRangeModel, OverUnderModel
+    from kitsune.models.rich_model import EXPANDED_FEATURE_COLS
+
+    rng = np.random.default_rng(29)
+    teams = ["Galatasaray", "Fenerbahce", "Besiktas", "Trabzonspor"]
+    rows = []
+    start = pd.Timestamp("2025-08-10T18:00:00Z")
+    for idx in range(70):
+        h, a = rng.choice(teams, size=2, replace=False)
+        ko = start + pd.Timedelta(days=idx)
+        hg, ag = int(rng.poisson(1.6)), int(rng.poisson(1.2))
+        rows.append(
+            {
+                "Date": ko.strftime("%d/%m/%Y"),
+                "Time": "18:00",
+                "HomeTeam": h,
+                "AwayTeam": a,
+                "FTHG": hg,
+                "FTAG": ag,
+                "FTR": "H" if hg > ag else ("A" if ag > hg else "D"),
+                "HTHG": min(hg, 1),
+                "HTAG": min(ag, 1),
+                "HS": 12,
+                "AS": 10,
+                "HST": 5,
+                "AST": 4,
+                "HF": 10,
+                "AF": 12,
+                "HY": 2,
+                "AY": 2,
+                "HR": 0,
+                "AR": 0,
+            }
+        )
+    ing = ingest_football_data_csv(pd.DataFrame(rows), league_code="T1", season="2025/26")
+    fx = ing["fixture_version"].copy()
+    tm = ing["team_match"].copy()
+    fx["cutoff_at"] = [compute_cutoff(k, "T-45m") for k in fx["kickoff_utc"]]
+
+    elo_f = PointInTimeElo().compute_features(fx, tm, mode="historical")
+    form_f = PointInTimeTeamForm().compute_features(fx, tm, mode="historical")
+    ctx_f = ContextAndMarketFeatureBuilder().compute_features(fx, tm, mode="historical")
+    ds = pd.concat(
+        [
+            fx.reset_index(drop=True),
+            elo_f.drop(columns=["fixture_id"]).reset_index(drop=True),
+            form_f.drop(columns=["fixture_id"]).reset_index(drop=True),
+            ctx_f.drop(columns=["fixture_id"]).reset_index(drop=True),
+        ],
+        axis=1,
+    )
+
+    train_ds, test_ds = ds.iloc[:55], ds.iloc[55:]
+    ou_m = OverUnderModel(feature_cols=EXPANDED_FEATURE_COLS, use_lightgbm=False, n_estimators=20).fit(train_ds)
+    gr_m = GoalRangeModel(feature_cols=EXPANDED_FEATURE_COLS, use_lightgbm=False, n_estimators=20).fit(train_ds)
+    bt_m = BttsModel(feature_cols=EXPANDED_FEATURE_COLS, use_lightgbm=False, n_estimators=20).fit(train_ds)
+
+    ou_preds = ou_m.predict_ou(test_ds)
+    assert len(ou_preds) == len(test_ds)
+    for pred in ou_preds:
+        assert pred["pick"] in {"2.5Ü", "2.5A"}
+        lines = pred["lines"]
+        assert set(lines.keys()) == {"1.5", "2.5", "3.5", "4.5"}
+        for ln_obj in lines.values():
+            assert 0.0 < ln_obj["p_over"] < 1.0
+            assert 0.0 < ln_obj["p_under"] < 1.0
+            assert (ln_obj["p_over"] + ln_obj["p_under"]) == pytest.approx(1.0, abs=1e-4)
+        assert (
+            lines["1.5"]["p_over"]
+            >= lines["2.5"]["p_over"]
+            >= lines["3.5"]["p_over"]
+            >= lines["4.5"]["p_over"]
+        )
+        tl = pred["team_lines"]
+        assert set(tl.keys()) == {"home", "away"}
+        for side_key, side_lbl in (("home", "Ev"), ("away", "Dep")):
+            assert set(tl[side_key].keys()) == {"0.5", "1.5"}
+            for ln in ("0.5", "1.5"):
+                obj = tl[side_key][ln]
+                assert (obj["p_over"] + obj["p_under"]) == pytest.approx(1.0, abs=1e-4)
+                assert obj["pick"] in {f"{side_lbl} {ln}Ü", f"{side_lbl} {ln}A"}
+            assert tl[side_key]["0.5"]["p_over"] >= tl[side_key]["1.5"]["p_over"]
+
+    # Kadro eksikliginde beklenen toplam gol dusmeli
+    full_lu = {
+        "status": "resmi",
+        "home": {"metrics": {"completeness_delta": 0.0, "xi_strength": 74.0, "gk_strength": 70.0}},
+        "away": {"metrics": {"completeness_delta": 0.0, "xi_strength": 72.0, "gk_strength": 70.0}},
+    }
+    weak_lu = {
+        "status": "resmi",
+        "home": {"metrics": {"completeness_delta": -8.0, "xi_strength": 62.0, "gk_strength": 70.0}},
+        "away": {"metrics": {"completeness_delta": -6.0, "xi_strength": 63.0, "gk_strength": 70.0}},
+    }
+    ou_full = ou_m.predict_ou(test_ds.iloc[[0]], lineup_data=full_lu)[0]
+    ou_weak = ou_m.predict_ou(test_ds.iloc[[0]], lineup_data=weak_lu)[0]
+    assert ou_weak["expected_total_goals"] < ou_full["expected_total_goals"]
+    assert ou_weak["expected_home_goals"] < ou_full["expected_home_goals"]
+
+    bt_preds = bt_m.predict_btts(test_ds)
+    assert len(bt_preds) == len(test_ds)
+    for pred in bt_preds:
+        assert pred["pick"] in {"KG Var", "KG Yok"}
+        assert (pred["p_yes"] + pred["p_no"]) == pytest.approx(1.0, abs=1e-4)
+        sc = pred["scenarios"]
+        assert set(sc.keys()) == {"both", "home_only", "away_only", "none"}
+        assert all(v["prob"] >= 0.0 for v in sc.values())
+        assert sum(v["prob"] for v in sc.values()) == pytest.approx(1.0, abs=1e-4)
+    bt_full = bt_m.predict_btts(test_ds.iloc[[0]], lineup_data=full_lu)[0]
+    bt_weak = bt_m.predict_btts(test_ds.iloc[[0]], lineup_data=weak_lu)[0]
+    assert bt_weak["expected_home_goals"] < bt_full["expected_home_goals"]
+
+    gr_preds = gr_m.predict_ranges(test_ds)
+    assert len(gr_preds) == len(test_ds)
+    for pred in gr_preds:
+        dj = pred["disjoint_ranges"]
+        assert set(dj.keys()) == {"0-1", "2-3", "4-5", "6+"}
+        assert sum(v["prob"] for v in dj.values()) == pytest.approx(1.0, abs=1e-3)
+        pop = pred["popular_ranges"]
+        for k in ("0-2", "1-2", "1-3", "2-4", "3-5", "3-6", "4-5"):
+            assert k in pop and 0.0 <= pop[k]["prob"] <= 1.0
+        assert pop["1-2"]["prob"] <= pop["0-2"]["prob"]
+        assert pop["1-2"]["prob"] <= pop["1-3"]["prob"]
+        assert pop["4-5"]["prob"] <= pop["3-6"]["prob"]
+        assert sum(pred["exact_goals"].values()) == pytest.approx(1.0, abs=1e-3)
+
+    elo_m = EloProbabilityModel().fit(ds, ds["result_label"])
+    rich_m = RichTabularModel(feature_cols=EXPANDED_FEATURE_COLS, use_lightgbm=False, n_estimators=10).fit(
+        ds, ds["result_label"]
+    )
+    resolver = EloAndFormResolver(fixtures_df=fx, team_matches_df=tm, cache_dir=tmp_path / "cache")
+    svc = KitsuneAPIService(
+        data_dir=tmp_path,
+        artifacts_dir=tmp_path,
+        resolver=resolver,
+        rich_model=rich_m,
+        elo_model=elo_m,
+        ou_model=ou_m,
+        goal_range_model=gr_m,
+        btts_model=bt_m,
+    )
+    svc.initialize()
+
+    srv = create_http_server(svc, host="127.0.0.1", port=0)
+    port = srv.server_address[1]
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    try:
+        base = f"http://127.0.0.1:{port}"
+        req_p = urllib.request.Request(
+            f"{base}/v1/predict",
+            data=json.dumps(
+                {"home": "Galatasaray", "away": "Fenerbahce", "league_code": "T1", "allow_fetch": False}
+            ).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req_p) as r:
+            p_json = json.loads(r.read().decode("utf-8"))
+            assert "kitsune-ou-v1" in p_json["models"]
+            assert "kitsune-goal-range-v1" in p_json["models"]
+            assert "kitsune-btts-v1" in p_json["models"]
+            assert p_json["models"]["kitsune-ou-v1"]["primary_line"] == "2.5"
+            assert "0.5" in p_json["models"]["kitsune-ou-v1"]["team_lines"]["home"]
+            assert "1-2" in p_json["models"]["kitsune-goal-range-v1"]["popular_ranges"]
+            assert p_json["models"]["kitsune-btts-v1"]["pick"] in {"KG Var", "KG Yok"}
+            assert p_json["key_features"]["expected_total_goals"] > 0.0
+
+        for mdl, expected_txt in (
+            ("kitsune-ou-v1", "Ev/Dep 0.5 & 1.5 A/Ü"),
+            ("kitsune-goal-range-v1", "Gol Aralığı"),
+            ("kitsune-btts-v1", "Karşılıklı Gol"),
+        ):
+            req_c = urllib.request.Request(
+                f"{base}/v1/chat/completions",
+                data=json.dumps(
+                    {
+                        "model": mdl,
+                        "messages": [{"role": "user", "content": "Galatasaray vs Fenerbahce 2026-11-24"}],
+                    }
+                ).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req_c) as r:
+                c_json = json.loads(r.read().decode("utf-8"))
+                assert c_json["model"] == mdl
+                assert expected_txt in c_json["choices"][0]["message"]["content"]
     finally:
         srv.shutdown()
         srv.server_close()

@@ -29,6 +29,7 @@ from kitsune.features.elo_form import PointInTimeElo, PointInTimeTeamForm
 from kitsune.features.elo_resolver import EloAndFormResolver
 from kitsune.features.squad_context import ContextAndMarketFeatureBuilder
 from kitsune.models.baselines import EloProbabilityModel
+from kitsune.models.goals import BttsModel, GoalRangeModel, OverUnderModel
 from kitsune.models.rich_model import EXPANDED_FEATURE_COLS, RichTabularModel
 
 AVAILABLE_MODELS: tuple[dict[str, Any], ...] = (
@@ -37,6 +38,7 @@ AVAILABLE_MODELS: tuple[dict[str, Any], ...] = (
         "object": "model",
         "owned_by": "kitsune",
         "name": "Kitsune Rich v1",
+        "predicts": "Maç Sonucu Olasılıkları (1X2: MS1 Ev / MS0 Beraberlik / MS2 Deplasman)",
         "tagline": "Çok Sinyalli · Maç Günü Kadro Duyarlı 1X2",
         "badge": "Önerilen",
         "version": "v1.4",
@@ -59,6 +61,7 @@ AVAILABLE_MODELS: tuple[dict[str, Any], ...] = (
         "object": "model",
         "owned_by": "kitsune",
         "name": "Kitsune Elo v1",
+        "predicts": "Lig Gücü Kalibreli Maç Sonucu (1X2: MS1 / MS0 / MS2)",
         "tagline": "Hafif · Lig Katsayılı Kalibreli Elo",
         "badge": "Hızlı",
         "version": "v1.2",
@@ -73,6 +76,75 @@ AVAILABLE_MODELS: tuple[dict[str, Any], ...] = (
             "Düşük Gecikme",
             "Kadro Düzeltme Uyumlu",
             "Referans Olasılık",
+        ],
+    },
+    {
+        "id": "kitsune-ou-v1",
+        "object": "model",
+        "owned_by": "kitsune",
+        "name": "Kitsune Alt/Üst v1",
+        "predicts": "Maç Toplam (1.5/2.5/3.5/4.5) ve Ev/Dep Takım (0.5/1.5) Alt / Üst Olasılıkları",
+        "tagline": "Maç & Takım Barajları · 2.5Ü / 2.5A · Ev/Dep 0.5 & 1.5 A/Ü",
+        "badge": "Alt / Üst",
+        "version": "v1.1",
+        "architecture": "Poisson Gol Ankrajlı LightGBM + Monoton Baraj Kalibrasyonu",
+        "accent": "#f4cf79",
+        "description": (
+            "Maçtaki beklenen toplam ve takım bazlı golü, hücum/savunma formunu, şut temposunu ve maç günü "
+            "kadro etkisini birleştirerek 1.5/2.5/3.5/4.5 maç golü ile Ev/Deplasman 0.5 ve 1.5 Alt/Üst "
+            "barajları için tutarlı olasılıklar ve adil oranlar üretir."
+        ),
+        "capabilities": [
+            "1.5 / 2.5 / 3.5 / 4.5 Toplam A/Ü",
+            "Ev & Dep 0.5 / 1.5 A/Ü",
+            "Monoton Olasılık Garantisi",
+            "Kadro Gol Etkisi",
+        ],
+    },
+    {
+        "id": "kitsune-goal-range-v1",
+        "object": "model",
+        "owned_by": "kitsune",
+        "name": "Kitsune Gol Aralığı v1",
+        "predicts": "Toplam Gol Aralığı Olasılıkları (0-1, 1-2, 0-2, 2-3, 2-4, 3-5, 3-6, 4-5, 6+)",
+        "tagline": "Toplam Gol Dağılımı · Ayrık & Esnek Gol Aralıkları",
+        "badge": "Gol Aralığı",
+        "version": "v1.0",
+        "architecture": "Çok Sınıflı LightGBM + Poisson Gol Kütle Dağılımı",
+        "accent": "#8ddfae",
+        "description": (
+            "Maçın tam gol sayısı dağılımını (0'dan 6+ gole kadar) tahmin ederek hem standart "
+            "ayrık gol aralıklarına (0-1, 2-3, 4-5, 6+) hem de popüler esnek gol aralıklarına "
+            "(1-2, 0-2, 1-3, 2-4, 3-5, 3-6) olasılık ve adil oran verir."
+        ),
+        "capabilities": [
+            "0-1 / 2-3 / 4-5 / 6+ Ayrık",
+            "1-2 / 0-2 / 3-6 Popüler Aralık",
+            "Tam Gol Dağılımı (0..6+)",
+            "Kadro Gol Etkisi",
+        ],
+    },
+    {
+        "id": "kitsune-btts-v1",
+        "object": "model",
+        "owned_by": "kitsune",
+        "name": "Kitsune KG Var/Yok v1",
+        "predicts": "Karşılıklı Gol Olasılıkları (KG Var / KG Yok) ve 4'lü Takım Gol Senaryoları",
+        "tagline": "Karşılıklı Gol · KG Var / KG Yok & Takım Skor Senaryoları",
+        "badge": "KG Var / Yok",
+        "version": "v1.0",
+        "architecture": "Takım Gol Ankrajlı LightGBM + Tutarlı 4 Senaryo Dağılımı",
+        "accent": "#f49b91",
+        "description": (
+            "Ev sahibi ve deplasman takımlarının ayrı ayrı gol atma beklentisini, saha içi gol formunu, "
+            "rakip savunma zafiyetlerini ve kaleci/kadro etkisini birleştirerek KG Var / KG Yok olasılıkları, "
+            "adil oranlar ve 4'lü skor senaryosu dağılımı üretir."
+        ),
+        "capabilities": [
+            "KG Var / KG Yok Olasılığı",
+            "Ev & Dep Gol Atma İhtimali",
+            "4'lü Gol Senaryosu Dağılımı",
+            "Kadro & Kaleci Etkisi",
         ],
     },
 )
@@ -113,6 +185,9 @@ class KitsuneAPIService:
     resolver: EloAndFormResolver | None = None
     rich_model: RichTabularModel | None = None
     elo_model: EloProbabilityModel | None = None
+    ou_model: OverUnderModel | None = None
+    goal_range_model: GoalRangeModel | None = None
+    btts_model: BttsModel | None = None
     live_feed: LiveFixtureAndSquadFeed | None = None
     auth_store: AuthAndQuotaStore | None = None
     teams: list[dict[str, str]] = field(default_factory=list)
@@ -168,26 +243,42 @@ class KitsuneAPIService:
 
         self.resolver.precompute_latest_elo_state()
 
-        if self.rich_model is not None and self.elo_model is not None:
-            self._ready_event.set()
-            return
-
         bundle_path = self.artifacts_dir / "serving_models.joblib"
+        loaded_train_matches: int | None = None
         if bundle_path.exists():
             bundle = joblib.load(bundle_path)
-            if isinstance(bundle, dict) and "rich_model" in bundle and "elo_model" in bundle:
-                self.rich_model = bundle["rich_model"]
-                self.elo_model = bundle["elo_model"]
-                print(
-                    f"Modeller yuklendi: {bundle_path} (egitim={bundle.get('train_matches', '?')} mac)"
-                )
-                self._ready_event.set()
-                return
+            if isinstance(bundle, dict):
+                if self.rich_model is None and "rich_model" in bundle:
+                    self.rich_model = bundle["rich_model"]
+                if self.elo_model is None and "elo_model" in bundle:
+                    self.elo_model = bundle["elo_model"]
+                if self.ou_model is None and "ou_model" in bundle:
+                    self.ou_model = bundle["ou_model"]
+                if self.goal_range_model is None and "goal_range_model" in bundle:
+                    self.goal_range_model = bundle["goal_range_model"]
+                if self.btts_model is None and "btts_model" in bundle:
+                    self.btts_model = bundle["btts_model"]
+                loaded_train_matches = bundle.get("train_matches")
+
+        if self.ou_model is not None and not hasattr(self.ou_model, "_home_estimators_"):
+            self.ou_model = None
+
+        if (
+            self.rich_model is not None
+            and self.elo_model is not None
+            and self.ou_model is not None
+            and self.goal_range_model is not None
+            and self.btts_model is not None
+        ):
+            if loaded_train_matches is not None:
+                print(f"Modeller yuklendi: {bundle_path} (egitim={loaded_train_matches} mac)")
+            self._ready_event.set()
+            return
 
         if fx_all.empty or tm_all.empty:
             raise RuntimeError(f"Egitim verisi bulunamadi: {self.data_dir}")
 
-        print(f"Servis modelleri egitiliyor (season >= {self.train_from_season})...")
+        print(f"Eksik servis modelleri egitiliyor (season >= {self.train_from_season})...")
         t0 = time.time()
         fin_s = ensure_utc_series(fx_all["match_finished_at"])
         train_fx = fx_all[
@@ -195,6 +286,10 @@ class KitsuneAPIService:
             & fin_s.notna()
             & fx_all["result_label"].notna()
         ].copy()
+        if train_fx.empty:
+            train_fx = fx_all[
+                fin_s.notna() & fx_all["ft_home_goals"].notna() & fx_all["ft_away_goals"].notna()
+            ].copy()
         train_fx["cutoff_at"] = [
             compute_cutoff(k, "T-45m", has_exact_kickoff_time=bool(e))
             for k, e in zip(train_fx["kickoff_utc"], train_fx["has_exact_kickoff_time"])
@@ -213,16 +308,27 @@ class KitsuneAPIService:
             axis=1,
         )
 
-        self.elo_model = EloProbabilityModel().fit(train_ds, train_ds["result_label"])
-        self.rich_model = RichTabularModel(
-            feature_cols=EXPANDED_FEATURE_COLS, use_lightgbm=True, n_estimators=80
-        ).fit(train_ds, train_ds["result_label"])
+        if self.elo_model is None:
+            self.elo_model = EloProbabilityModel().fit(train_ds, train_ds["result_label"])
+        if self.rich_model is None:
+            self.rich_model = RichTabularModel(
+                feature_cols=EXPANDED_FEATURE_COLS, use_lightgbm=True, n_estimators=80
+            ).fit(train_ds, train_ds["result_label"])
+        if self.ou_model is None:
+            self.ou_model = OverUnderModel(feature_cols=EXPANDED_FEATURE_COLS, use_lightgbm=True).fit(train_ds)
+        if self.goal_range_model is None:
+            self.goal_range_model = GoalRangeModel(feature_cols=EXPANDED_FEATURE_COLS, use_lightgbm=True).fit(train_ds)
+        if self.btts_model is None:
+            self.btts_model = BttsModel(feature_cols=EXPANDED_FEATURE_COLS, use_lightgbm=True).fit(train_ds)
 
         self.artifacts_dir.mkdir(parents=True, exist_ok=True)
         joblib.dump(
             {
                 "rich_model": self.rich_model,
                 "elo_model": self.elo_model,
+                "ou_model": self.ou_model,
+                "goal_range_model": self.goal_range_model,
+                "btts_model": self.btts_model,
                 "train_from_season": self.train_from_season,
                 "train_matches": len(train_ds),
             },
@@ -246,6 +352,8 @@ class KitsuneAPIService:
             else CLASSES[int(np.argmax([pa, pd_, ph]))]
         )
         return {
+            "model_type": "1x2",
+            "predicts": "Maç Sonucu Olasılıkları (1X2: MS1 / MS0 / MS2)",
             "p_home": round(ph, 4),
             "p_draw": round(pd_, 4),
             "p_away": round(pa, 4),
@@ -338,7 +446,14 @@ class KitsuneAPIService:
             self._ready_event.wait(timeout=60.0)
         if self._init_error:
             raise RuntimeError(f"Sunucu baslatma hatasi: {self._init_error}")
-        if self.resolver is None or self.rich_model is None or self.elo_model is None:
+        if (
+            self.resolver is None
+            or self.rich_model is None
+            or self.elo_model is None
+            or self.ou_model is None
+            or self.goal_range_model is None
+            or self.btts_model is None
+        ):
             raise RuntimeError("KitsuneAPIService henuz baslatilmadi (initialize() cagrilmali).")
 
         if not kickoff_utc:
@@ -386,6 +501,10 @@ class KitsuneAPIService:
             out_dict["base_p_home"] = round(float(base_arr[2]), 4)
             out_dict["squad_elo_shift"] = squad_meta["net_elo_shift"]
 
+        ou_out = self.ou_model.predict_ou(target_df, lineup_data=lineup_data)[0]
+        gr_out = self.goal_range_model.predict_ranges(target_df, lineup_data=lineup_data)[0]
+        btts_out = self.btts_model.predict_btts(target_df, lineup_data=lineup_data)[0]
+
         home_m = ((lineup_data or {}).get("home") or {}).get("metrics") or {}
         away_m = ((lineup_data or {}).get("away") or {}).get("metrics") or {}
         lineup_status = (lineup_data or {}).get("status", LineupStatus.BILINMIYOR.value)
@@ -412,11 +531,15 @@ class KitsuneAPIService:
             "models": {
                 "kitsune-rich-v1": rich_out,
                 "kitsune-elo-v1": elo_out,
+                "kitsune-ou-v1": ou_out,
+                "kitsune-goal-range-v1": gr_out,
+                "kitsune-btts-v1": btts_out,
             },
             "key_features": {
                 "elo_home": _safe_float(row.get("elo_home")),
                 "elo_away": _safe_float(row.get("elo_away")),
                 "elo_cross_diff": _safe_float(row.get("elo_cross_diff")),
+                "expected_total_goals": ou_out["expected_total_goals"],
                 "home_goals_for_ewm": _safe_float(row.get("home_goals_for_ewm")),
                 "away_goals_for_ewm": _safe_float(row.get("away_goals_for_ewm")),
                 "home_goals_against_ewm": _safe_float(row.get("home_goals_against_ewm")),
@@ -517,27 +640,74 @@ class KitsuneAPIService:
             raise ValueError("Kullanici mesaji ('role': 'user') bulunamadi.")
 
         req_model = str(payload.get("model") or "kitsune-rich-v1")
-        active_model = req_model if req_model in ("kitsune-rich-v1", "kitsune-elo-v1") else "kitsune-rich-v1"
+        valid_ids = tuple(m["id"] for m in AVAILABLE_MODELS)
+        active_model = req_model if req_model in valid_ids else "kitsune-rich-v1"
 
         parsed = self.parse_chat_prompt(user_text)
         pred = self.predict_fixture(**parsed, include_lineup=False)
 
         m_info = pred["match_info"]
-        primary = pred["models"][active_model]
-        other_name = "kitsune-elo-v1" if active_model == "kitsune-rich-v1" else "kitsune-rich-v1"
-        other = pred["models"][other_name]
+        models_out = pred["models"]
+        main_1x2_id = "kitsune-elo-v1" if active_model == "kitsune-elo-v1" else "kitsune-rich-v1"
+        alt_1x2_id = "kitsune-rich-v1" if main_1x2_id == "kitsune-elo-v1" else "kitsune-elo-v1"
+        primary_1x2 = models_out[main_1x2_id]
+        other_1x2 = models_out[alt_1x2_id]
+        ou = models_out["kitsune-ou-v1"]
+        gr = models_out["kitsune-goal-range-v1"]
+        bt = models_out["kitsune-btts-v1"]
         kf = pred["key_features"]
+
+        ou_lines_md = "\n".join(
+            f"  - **{ln} A/Ü:** `{l_obj['over_code']}` `%{l_obj['p_over']*100:.1f}` ({l_obj['odds_over']:.2f}) | "
+            f"`{l_obj['under_code']}` `%{l_obj['p_under']*100:.1f}` ({l_obj['odds_under']:.2f}) → **{l_obj['pick']}**"
+            for ln, l_obj in ou["lines"].items()
+        )
+        team_lines = ou.get("team_lines") or {}
+        team_ou_parts = []
+        for side_key in ("home", "away"):
+            for ln in ("0.5", "1.5"):
+                tl = (team_lines.get(side_key) or {}).get(ln)
+                if tl:
+                    team_ou_parts.append(
+                        f"**{tl['over_code']}:** `%{tl['p_over']*100:.1f}` ({tl['odds_over']:.2f}) / "
+                        f"**{tl['under_code']}:** `%{tl['p_under']*100:.1f}` ({tl['odds_under']:.2f})"
+                    )
+        team_ou_md = " | ".join(team_ou_parts)
+        disjoint_md = " | ".join(
+            f"**{rng}:** `%{obj['prob']*100:.1f}` ({obj['odds']:.2f})"
+            for rng, obj in gr["disjoint_ranges"].items()
+        )
+        pop_keys = ("0-2", "1-2", "1-3", "2-4", "3-5", "3-6", "4-5")
+        pop_md = " | ".join(
+            f"**{k}:** `%{gr['popular_ranges'][k]['prob']*100:.1f}` ({gr['popular_ranges'][k]['odds']:.2f})"
+            for k in pop_keys
+            if k in gr["popular_ranges"]
+        )
+        sc_md = " | ".join(
+            f"**{s['label'].split(' (')[0]}:** `%{s['prob']*100:.1f}` ({s['odds']:.2f})"
+            for s in (bt.get("scenarios") or {}).values()
+        )
 
         content_md = (
             f"### {m_info['home_label']} vs {m_info['away_label']}\n"
-            f"- **Müsabaka / Kesim:** `{m_info['league_code']}` (`{m_info['horizon']}`, kesim: `{m_info['cutoff_at']}`)\n"
-            f"- **Ana Model (`{active_model}`):**\n"
-            f"  - **MS1 (Ev):** `%{primary['p_home']*100:.1f}` (Adil Oran: **{primary['odds_ms1']:.2f}**)\n"
-            f"  - **MS0 (Beraberlik):** `%{primary['p_draw']*100:.1f}` (Adil Oran: **{primary['odds_ms0']:.2f}**)\n"
-            f"  - **MS2 (Deplasman):** `%{primary['p_away']*100:.1f}` (Adil Oran: **{primary['odds_ms2']:.2f}**)\n"
-            f"  - **Standart Tahmin:** **{primary['argmax_label']}** | **Dengeli Tahmin:** **{primary['balanced_label']}**\n"
-            f"- **Alternatif (`{other_name}`):** `H={other['p_home']:.3f}, D={other['p_draw']:.3f}, A={other['p_away']:.3f}` "
-            f"(Oranlar: `{other['odds_ms1']:.2f} / {other['odds_ms0']:.2f} / {other['odds_ms2']:.2f}`)\n"
+            f"- **Müsabaka / Kesim:** `{m_info['league_code']}` (`{m_info['horizon']}`, kesim: `{m_info['cutoff_at']}`) · Seçili Model: `{active_model}`\n"
+            f"- **Maç Sonucu 1X2 (`{main_1x2_id}`):**\n"
+            f"  - **MS1 (Ev):** `%{primary_1x2['p_home']*100:.1f}` (Adil Oran: **{primary_1x2['odds_ms1']:.2f}**)\n"
+            f"  - **MS0 (Beraberlik):** `%{primary_1x2['p_draw']*100:.1f}` (Adil Oran: **{primary_1x2['odds_ms0']:.2f}**)\n"
+            f"  - **MS2 (Deplasman):** `%{primary_1x2['p_away']*100:.1f}` (Adil Oran: **{primary_1x2['odds_ms2']:.2f}**)\n"
+            f"  - **Standart Tahmin:** **{primary_1x2['argmax_label']}** | **Dengeli Tahmin:** **{primary_1x2['balanced_label']}**\n"
+            f"- **Alternatif 1X2 (`{alt_1x2_id}`):** `H={other_1x2['p_home']:.3f}, D={other_1x2['p_draw']:.3f}, A={other_1x2['p_away']:.3f}` "
+            f"(Oranlar: `{other_1x2['odds_ms1']:.2f} / {other_1x2['odds_ms0']:.2f} / {other_1x2['odds_ms2']:.2f}`)\n"
+            f"- **Alt / Üst (`kitsune-ou-v1` · Beklenen Gol `{ou['expected_total_goals']:.2f}` · Ana Tahmin: `{ou['pick']}`):**\n"
+            f"{ou_lines_md}\n"
+            f"  - **Ev/Dep 0.5 & 1.5 A/Ü:** {team_ou_md}\n"
+            f"- **Karşılıklı Gol (`kitsune-btts-v1` · Tahmin: `{bt['pick']}` / `{bt['pick_code']}`):**\n"
+            f"  - **KG Var:** `%{bt['p_yes']*100:.1f}` (Oran: **{bt['odds_yes']:.2f}**) | "
+            f"**KG Yok:** `%{bt['p_no']*100:.1f}` (Oran: **{bt['odds_no']:.2f}**)\n"
+            f"  - **Gol Senaryoları:** {sc_md}\n"
+            f"- **Gol Aralığı (`kitsune-goal-range-v1` · Ana Aralık: `{gr['pick_label']}` `%{gr['pick_prob']*100:.1f}`):**\n"
+            f"  - **Ayrık Aralıklar:** {disjoint_md}\n"
+            f"  - **Popüler Esnek Aralıklar:** {pop_md}\n"
             f"- **Özet Veriler:** Elo `{kf['elo_home']:.0f}` vs `{kf['elo_away']:.0f}` "
             f"(lig-düzeltmeli fark `{kf['elo_cross_diff']:+.1f}`), "
             f"Kayıtlı maç `{m_info['home_matches_found']}` / `{m_info['away_matches_found']}`, "
@@ -702,6 +872,11 @@ WEB_UI_HTML = """<!DOCTYPE html>
     details { border-top:1px solid var(--border); margin-top:14px; padding-top:12px; }
     summary { cursor:pointer; font-weight:700; font-size:.9rem; }
     details .grid { margin-top:14px; }
+    .lineup-details { border-top:0; margin-top:0; padding-top:0; }
+    .lineup-summary { list-style:none; display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; }
+    .lineup-summary::-webkit-details-marker { display:none; }
+    .lineup-details:not([open]) .lineup-toggle-hint::before { content:'Göster ▼'; }
+    .lineup-details[open] .lineup-toggle-hint::before { content:'Gizle ▲'; }
     .err { color:#ffccc5; background:#462723; border:1px solid var(--danger); padding:10px 13px; border-radius:10px; margin-top:12px; font-size:.86rem; }
     .modal-backdrop { position:fixed; inset:0; background:rgba(0,0,0,.68); display:grid; place-items:center; z-index:40; padding:16px; }
     .modal-card { width:100%; max-width:400px; background:var(--panel); border:1px solid var(--border); border-radius:16px; padding:22px; }
@@ -729,12 +904,41 @@ WEB_UI_HTML = """<!DOCTYPE html>
     .model-title { font-size:1.1rem; font-weight:800; margin:0; }
     .model-tag { font-size:.8rem; color:var(--muted); }
     .model-desc { font-size:.9rem; color:var(--text); opacity:.9; margin:0; }
+    .model-predicts { background:rgba(196,239,117,.07); border:1px solid rgba(196,239,117,.22); border-radius:10px; padding:9px 11px; font-size:.82rem; }
+    .model-predicts strong { display:block; font-size:.72rem; text-transform:uppercase; letter-spacing:.07em; color:var(--accent); margin-bottom:2px; }
+    .model-explain { background:var(--field); border:1px solid var(--border); border-radius:12px; padding:12px 14px; font-size:.84rem; }
+    .model-explain-head { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; margin-bottom:4px; }
+    .model-explain-target { color:var(--accent); font-weight:700; font-size:.82rem; margin-bottom:4px; }
+    .model-tabs { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:14px; }
+    .model-tab-btn { background:var(--field); color:var(--muted); border:1px solid var(--border); border-radius:999px; padding:6px 13px; font:inherit; font-size:.8rem; font-weight:700; cursor:pointer; transition:all .12s; }
+    .model-tab-btn:hover { border-color:var(--accent); color:var(--text); }
+    .model-tab-btn.active { background:var(--accent); color:#162313; border-color:var(--accent); }
+    .ou-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; margin:12px 0; }
+    .ou-card { background:var(--field); border:1px solid var(--border); border-radius:12px; padding:12px 13px; }
+    .ou-card.primary { border-color:rgba(244,207,121,.55); background:rgba(244,207,121,.06); }
+    .ou-head { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:8px; font-weight:750; font-size:.9rem; }
+    .ou-sides { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:8px; }
+    .ou-side { background:#121916; border:1px solid var(--border); border-radius:9px; padding:8px 10px; }
+    .ou-side.win { border-color:rgba(196,239,117,.5); }
+    .ou-side-lbl { font-size:.73rem; color:var(--muted); font-weight:700; }
+    .ou-side-val { font-size:1.15rem; font-weight:800; margin:2px 0; }
+    .gr-sub-title { font-size:.76rem; font-weight:750; color:var(--muted); text-transform:uppercase; letter-spacing:.08em; margin:14px 0 8px; }
+    .gr-disjoint-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:10px; margin:10px 0; }
+    .gr-pop-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(130px,1fr)); gap:8px; margin:8px 0; }
+    .gr-chip { background:var(--field); border:1px solid var(--border); border-radius:10px; padding:9px 10px; }
+    .gr-chip.win { border-color:rgba(141,223,174,.55); background:rgba(141,223,174,.08); }
+    .gr-chip-title { font-size:.82rem; font-weight:750; }
+    .gr-chip-prob { font-size:1.05rem; font-weight:800; margin:2px 0; }
+    .quick-summary-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(175px,1fr)); gap:10px; margin-top:14px; padding-top:14px; border-top:1px solid var(--border); }
+    .quick-card { background:#111715; border:1px solid var(--border); border-radius:12px; padding:11px 12px; text-align:left; color:var(--text); font:inherit; cursor:pointer; }
+    .quick-card:hover { border-color:var(--accent); }
     .cap-list { display:flex; flex-wrap:wrap; gap:6px; }
     .cap-pill { font-size:.74rem; font-weight:650; padding:4px 9px; border-radius:999px; background:var(--field); border:1px solid var(--border); color:var(--muted); }
     .feature-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:14px; margin-top:16px; }
     .hidden { display:none !important; }
     @media (max-width:860px) {
-      .model-cards-grid, .feature-grid { grid-template-columns:1fr; }
+      .model-cards-grid, .feature-grid, .ou-grid, .quick-summary-grid { grid-template-columns:1fr; }
+      .gr-disjoint-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
       .land-links { display:none; }
       .sidebar { position:fixed; left:0; top:0; z-index:30; width:min(84vw,300px); transform:translateX(-100%); transition:transform .2s; }
       .sidebar.open { transform:translateX(0); box-shadow:0 0 40px rgba(0,0,0,.6); }
@@ -786,9 +990,9 @@ WEB_UI_HTML = """<!DOCTYPE html>
 
     <main class="land-main">
       <section class="hero">
-        <span class="hero-eyebrow">Point-in-Time · 1X2 Futbol Tahmini</span>
+        <span class="hero-eyebrow">Point-in-Time · 1X2 · Alt/Üst · Gol Aralığı · KG Var/Yok</span>
         <h1>Gelecek maçları seç, kadro ve verilerle tahmin et.</h1>
-        <p>16 hedef lig ve UEFA kupalarında sızıntısız zaman kesimi (T-45dk / T-24s), canlı fikstür seçimi ve maç günü ilk 11 + yedek etkisiyle 1X2 olasılıkları üretin.</p>
+        <p>16 hedef lig ve UEFA kupalarında sızıntısız zaman kesimi (T-45dk / T-24s), canlı fikstür seçimi ve maç günü ilk 11 + yedek etkisiyle 1X2, Alt/Üst, Gol Aralığı ve KG Var/Yok olasılıkları üretin.</p>
         <div class="hero-cta">
           <button type="button" class="btn" onclick="openAppScreen()">Tahmin Ekranına Geç →</button>
           <a href="#modelsShowcase" class="btn-ghost" style="text-decoration:none;">Modelleri İncele</a>
@@ -798,7 +1002,7 @@ WEB_UI_HTML = """<!DOCTYPE html>
 
       <section id="modelsShowcase" class="land-sec">
         <h2 class="land-sec-title">Modeller</h2>
-        <div class="sub">İhtiyacına göre çok sinyalli ana model veya hafif Elo modelini kullan.</div>
+        <div class="sub">1X2 maç sonucu, maç/takım Alt/Üst barajları (Ev/Dep 0.5–1.5 dahil), toplam gol aralığı ve KG Var/Yok modelleri — her birinin neyi tahmin ettiği ve mimarisi aşağıda.</div>
         <div id="modelCardsGrid" class="model-cards-grid"></div>
       </section>
 
@@ -946,25 +1150,14 @@ WEB_UI_HTML = """<!DOCTYPE html>
               <span id="confMeta" class="sub"></span>
             </div>
             <div class="grid">
-              <div>
-                <label for="modelSel">Aktif model</label>
-                <select id="modelSel" onchange="onModelChange()">
-                  <option value="kitsune-rich-v1">Kitsune Rich v1 (Önerilen)</option>
-                  <option value="kitsune-elo-v1">Kitsune Elo v1 (Hafif)</option>
-                </select>
-              </div>
-              <div>
+              <div class="full">
                 <label for="horizonSel">Tahmin zamanı</label>
                 <select id="horizonSel"><option value="T-45m">Maçtan 45 dk önce (T-45m)</option><option value="T-24h">Maçtan 24 saat önce (T-24h)</option></select>
-              </div>
-              <div class="full">
-                <div class="range-heading"><label for="drawMargin">Beraberlik duyarlılığı</label><output id="drawMarginVal" for="drawMargin">0.05</output></div>
-                <input id="drawMargin" type="range" min="0" max="0.40" step="0.01" value="0.05" oninput="onDrawMarginChange(this.value)" />
               </div>
             </div>
             <div class="confirm-actions">
               <button type="button" id="predictBtn" class="btn" onclick="runPredict(false)">Tahmini Onayla ve Oluştur</button>
-              <span id="confirmNote" class="sub">Onayladığınızda 1 tahmin hakkı kullanılır ve maç günü kadrosu dahil edilir.</span>
+              <span id="confirmNote" class="sub">Onayladığınızda 1 tahmin hakkı kullanılır; tüm modeller (1X2, Alt/Üst, Gol Aralığı) ve maç günü kadrosu birlikte hesaplanır.</span>
             </div>
             <div id="predictErr" class="err hidden" role="alert"></div>
           </div>
@@ -982,46 +1175,103 @@ WEB_UI_HTML = """<!DOCTYPE html>
               </div>
             </div>
 
-            <div class="prob-bar">
-              <div id="barH" class="seg-h"></div>
-              <div id="barD" class="seg-d"></div>
-              <div id="barA" class="seg-a"></div>
+            <div id="resultModelTabs" class="model-tabs"></div>
+            <div id="resModelInfo" class="model-explain" style="margin-bottom:14px;"></div>
+
+            <div id="view1x2">
+              <div class="prob-bar">
+                <div id="barH" class="seg-h"></div>
+                <div id="barD" class="seg-d"></div>
+                <div id="barA" class="seg-a"></div>
+              </div>
+
+              <div class="odds-grid">
+                <div class="odd-box">
+                  <div class="odd-title">MS1 — Ev Sahibi</div>
+                  <div id="oddH" class="odd-val">-</div>
+                  <div id="probH" class="odd-prob">-</div>
+                </div>
+                <div class="odd-box">
+                  <div class="odd-title">MS0 — Beraberlik</div>
+                  <div id="oddD" class="odd-val">-</div>
+                  <div id="probD" class="odd-prob">-</div>
+                </div>
+                <div class="odd-box">
+                  <div class="odd-title">MS2 — Deplasman</div>
+                  <div id="oddA" class="odd-val">-</div>
+                  <div id="probA" class="odd-prob">-</div>
+                </div>
+              </div>
+
+              <div id="drawMarginWrap" style="margin-top:12px;">
+                <div class="range-heading"><label for="drawMargin">Beraberlik duyarlılığı</label><output id="drawMarginVal" for="drawMargin">0.05</output></div>
+                <input id="drawMargin" type="range" min="0" max="0.40" step="0.01" value="0.05" oninput="onDrawMarginChange(this.value)" />
+              </div>
             </div>
 
-            <div class="odds-grid">
-              <div class="odd-box">
-                <div class="odd-title">MS1 — Ev Sahibi</div>
-                <div id="oddH" class="odd-val">-</div>
-                <div id="probH" class="odd-prob">-</div>
+            <div id="viewOverUnder" class="hidden">
+              <div class="prob-bar">
+                <div id="barOuOver" class="seg-h"></div>
+                <div id="barOuUnder" class="seg-a"></div>
               </div>
-              <div class="odd-box">
-                <div class="odd-title">MS0 — Beraberlik</div>
-                <div id="oddD" class="odd-val">-</div>
-                <div id="probD" class="odd-prob">-</div>
+              <div id="ouMetaLine" class="sub" style="margin-bottom:10px;"></div>
+              <div class="gr-sub-title">Maç Toplam Gol Barajları (1.5 / 2.5 / 3.5 / 4.5)</div>
+              <div id="ouLinesGrid" class="ou-grid"></div>
+              <div class="gr-sub-title">Ev &amp; Deplasman Takım Gol Barajları (0.5 / 1.5 Alt-Üst)</div>
+              <div id="ouTeamLinesGrid" class="ou-grid"></div>
+            </div>
+
+            <div id="viewGoalRange" class="hidden">
+              <div class="prob-bar">
+                <div id="barGr01" style="background:var(--away);"></div>
+                <div id="barGr23" style="background:var(--home);"></div>
+                <div id="barGr45" style="background:var(--draw);"></div>
+                <div id="barGr6p" style="background:var(--accent);"></div>
               </div>
-              <div class="odd-box">
-                <div class="odd-title">MS2 — Deplasman</div>
-                <div id="oddA" class="odd-val">-</div>
-                <div id="probA" class="odd-prob">-</div>
+              <div id="grMetaLine" class="sub" style="margin-bottom:6px;"></div>
+              <div class="gr-sub-title">Standart Ayrık Gol Aralıkları (Toplam %100)</div>
+              <div id="grDisjointGrid" class="gr-disjoint-grid"></div>
+              <div class="gr-sub-title">Popüler Esnek Gol Aralıkları (1-2, 0-2, 2-4, 3-6, 4-5…)</div>
+              <div id="grPopularGrid" class="gr-pop-grid"></div>
+              <div class="gr-sub-title">Kesin Gol Sayısı Dağılımı</div>
+              <div id="grExactGrid" class="gr-pop-grid"></div>
+            </div>
+
+            <div id="viewBtts" class="hidden">
+              <div class="prob-bar">
+                <div id="barBttsYes" class="seg-h"></div>
+                <div id="barBttsNo" class="seg-a"></div>
               </div>
+              <div id="bttsMetaLine" class="sub" style="margin-bottom:10px;"></div>
+              <div id="bttsCardsGrid" class="ou-grid"></div>
+              <div class="gr-sub-title">Takım Gol Atma İhtimali</div>
+              <div id="bttsTeamScoreGrid" class="ou-grid"></div>
+              <div class="gr-sub-title">4'lü Skor Senaryosu Dağılımı (Toplam %100)</div>
+              <div id="bttsScenariosGrid" class="gr-disjoint-grid"></div>
             </div>
 
             <div class="stats-grid" id="statsGrid"></div>
+            <div id="allModelsOverview"></div>
           </div>
 
           <div id="lineupCard" class="card hidden">
-            <div class="section-head">
-              <div>
-                <h2>Maç Günü Kadrosu (İlk 11 &amp; Yedekler)</h2>
-                <div id="lineupMeta" class="sub"></div>
+            <details id="lineupDetails" class="lineup-details">
+              <summary class="lineup-summary">
+                <div>
+                  <h2>Maç Günü Kadrosu (İlk 11 &amp; Yedekler)</h2>
+                  <div id="lineupMeta" class="sub"></div>
+                </div>
+                <span class="pill lineup-toggle-hint" aria-hidden="true"></span>
+              </summary>
+              <div style="margin-top:14px;">
+                <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:12px;">
+                  <button type="button" id="refreshLineupBtn" class="btn-ghost" onclick="refreshOfficialLineup()">Resmi Kadroyu Kontrol Et</button>
+                  <button type="button" id="recalcLineupBtn" class="btn" onclick="runPredict(true)">Kadroyla Güncelle (1 Hak)</button>
+                </div>
+                <div class="stats-grid" id="squadStatsGrid"></div>
+                <div class="squad-grid" id="squadColumns"></div>
               </div>
-              <div style="display:flex; gap:8px; flex-wrap:wrap;">
-                <button type="button" id="refreshLineupBtn" class="btn-ghost" onclick="refreshOfficialLineup()">Resmi Kadroyu Kontrol Et</button>
-                <button type="button" id="recalcLineupBtn" class="btn" onclick="runPredict(true)">Kadroyla Güncelle (1 Hak)</button>
-              </div>
-            </div>
-            <div class="stats-grid" id="squadStatsGrid"></div>
-            <div class="squad-grid" id="squadColumns"></div>
+            </details>
           </div>
         </section>
       </main>
@@ -1066,12 +1316,38 @@ WEB_UI_HTML = """<!DOCTYPE html>
     let authMode = 'login';
     let searchTimer = null;
     let availableModels = [];
+    let activeModelId = 'kitsune-rich-v1';
 
     function modelIconSvg(id, accent) {
       if (id === 'kitsune-elo-v1') {
         return `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="${esc(accent || '#9fbaf5')}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l6-6 4 4 8-8"/><path d="M17 7h4v4"/></svg>`;
       }
+      if (id === 'kitsune-ou-v1') {
+        return `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="${esc(accent || '#f4cf79')}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 16V4m0 0L3 8m4-4l4 4"/><path d="M17 8v12m0 0l4-4m-4 4l-4-4"/></svg>`;
+      }
+      if (id === 'kitsune-goal-range-v1') {
+        return `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="${esc(accent || '#8ddfae')}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="12" width="4" height="8" rx="1"/><rect x="10" y="6" width="4" height="14" rx="1"/><rect x="17" y="9" width="4" height="11" rx="1"/></svg>`;
+      }
+      if (id === 'kitsune-btts-v1') {
+        return `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="${esc(accent || '#f49b91')}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h13m0 0l-3-3m3 3l-3 3"/><path d="M20 16H7m0 0l3-3m-3 3l3 3"/></svg>`;
+      }
       return `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="${esc(accent || '#c4ef75')}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4l5 4 3-1 3 1 5-4-1 8-7 8-7-8z"/><circle cx="9.5" cy="12" r="1" fill="${esc(accent || '#c4ef75')}"/><circle cx="14.5" cy="12" r="1" fill="${esc(accent || '#c4ef75')}"/></svg>`;
+    }
+
+    function getModelMeta(id) {
+      return availableModels.find(m => m.id === id) || null;
+    }
+
+    function renderModelExplainHtml(meta, fallbackId = '') {
+      if (!meta) return `<div class="sub">${esc(fallbackId)}</div>`;
+      return `
+        <div class="model-explain-head">
+          <strong>${esc(meta.name || meta.id)}</strong>
+          <span class="pill">${esc(meta.badge || meta.version || '')}</span>
+        </div>
+        <div class="model-explain-target">Neyi tahmin eder? ${esc(meta.predicts || meta.tagline || '')}</div>
+        <div class="sub">${esc(meta.description || '')}</div>
+      `;
     }
 
     function renderModelsShowcase(models) {
@@ -1080,6 +1356,9 @@ WEB_UI_HTML = """<!DOCTYPE html>
       if (!box) return;
       box.innerHTML = availableModels.map(m => {
         const caps = (m.capabilities || []).map(c => `<span class="cap-pill">${esc(c)}</span>`).join('');
+        const predictsBlock = m.predicts
+          ? `<div class="model-predicts"><strong>Neyi Tahmin Eder?</strong><div>${esc(m.predicts)}</div></div>`
+          : '';
         return `<div class="model-card">
           <div class="model-head">
             <div class="model-id-row">
@@ -1091,18 +1370,12 @@ WEB_UI_HTML = """<!DOCTYPE html>
             </div>
             <span class="pill">${esc(m.badge || m.version || 'v1')}</span>
           </div>
+          ${predictsBlock}
           <p class="model-desc">${esc(m.description || '')}</p>
           <div class="sub">Mimari: ${esc(m.architecture || '-')} · Sürüm: ${esc(m.version || 'v1')}</div>
           <div class="cap-list">${caps}</div>
         </div>`;
       }).join('');
-
-      const sel = document.getElementById('modelSel');
-      if (sel && availableModels.length) {
-        const cur = sel.value;
-        sel.replaceChildren(...availableModels.map(m => new Option(`${m.name || m.id} (${m.badge || m.version})`, m.id)));
-        if ([...sel.options].some(o => o.value === cur)) sel.value = cur;
-      }
     }
 
     function openAppScreen(push = true) {
@@ -1128,7 +1401,8 @@ WEB_UI_HTML = """<!DOCTYPE html>
       else openLandingScreen(false);
     });
 
-    function onModelChange() {
+    function selectResultModel(modelId) {
+      activeModelId = modelId;
       if (lastPredictionData) renderPrediction(lastPredictionData);
     }
 
@@ -1260,6 +1534,8 @@ WEB_UI_HTML = """<!DOCTYPE html>
       const mi = item.payload.match_info || {};
       populateConfirmCard(mi.home_label, mi.away_label, '', '', `${mi.league_code || ''} · ${formatKickoffTr(mi.kickoff_utc)}`);
       document.getElementById('confirmCard').classList.add('hidden');
+      const ld = document.getElementById('lineupDetails');
+      if (ld) ld.open = false;
       showPredictScreen(`${mi.home_label} vs ${mi.away_label}`);
       renderPrediction(item.payload);
       renderHistory();
@@ -1440,6 +1716,8 @@ WEB_UI_HTML = """<!DOCTYPE html>
       document.getElementById('confirmCard').classList.remove('hidden');
       document.getElementById('resultCard').classList.add('hidden');
       document.getElementById('lineupCard').classList.add('hidden');
+      const ld = document.getElementById('lineupDetails');
+      if (ld) ld.open = false;
       document.getElementById('predictErr').classList.add('hidden');
       populateConfirmCard(
         fx.home_name, fx.away_name, fx.home_logo, fx.away_logo,
@@ -1477,6 +1755,8 @@ WEB_UI_HTML = """<!DOCTYPE html>
       document.getElementById('confirmCard').classList.remove('hidden');
       document.getElementById('resultCard').classList.add('hidden');
       document.getElementById('lineupCard').classList.add('hidden');
+      const ld = document.getElementById('lineupDetails');
+      if (ld) ld.open = false;
       document.getElementById('predictErr').classList.add('hidden');
       populateConfirmCard(
         document.getElementById('homeInput').value.trim(),
@@ -1596,21 +1876,19 @@ WEB_UI_HTML = """<!DOCTYPE html>
 
     function renderPrediction(data, overrideDm = null) {
       lastPredictionData = data;
-      const dm = overrideDm !== null ? overrideDm : (Number.parseFloat(document.getElementById('drawMargin').value) || 0);
+      const dm = overrideDm !== null ? overrideDm : (Number.parseFloat(document.getElementById('drawMargin')?.value) || 0);
       const m = data.match_info;
-      const activeId = (document.getElementById('modelSel')?.value) || 'kitsune-rich-v1';
-      const altId = activeId === 'kitsune-rich-v1' ? 'kitsune-elo-v1' : 'kitsune-rich-v1';
-      const richRaw = data.models[activeId] || data.models['kitsune-rich-v1'];
-      const r = applyDrawMargin(richRaw, dm);
-      const el = applyDrawMargin(data.models[altId] || data.models['kitsune-elo-v1'], dm);
-      const altTag = altId === 'kitsune-elo-v1' ? 'Elo' : 'Rich';
-      const kf = data.key_features;
+      const modelsMap = data.models || {};
+      if (!modelsMap[activeModelId]) {
+        activeModelId = modelsMap['kitsune-rich-v1'] ? 'kitsune-rich-v1' : (Object.keys(modelsMap)[0] || 'kitsune-rich-v1');
+      }
+      const activeId = activeModelId;
+      const kf = data.key_features || {};
+
       document.getElementById('resultCard').classList.remove('hidden');
       document.getElementById('resTitle').textContent = `${m.home_label} vs ${m.away_label}`;
       document.getElementById('resMeta').textContent =
         `${m.league_name} (${m.horizon}) · Kesim: ${m.cutoff_at} · Maç: ${m.home_matches_found} / ${m.away_matches_found}`;
-      document.getElementById('badgeArgmax').textContent = `Standart: ${r.argmax_label}`;
-      document.getElementById('badgeBalanced').textContent = `Dengeli: ${r.balanced_label}`;
 
       const badgeSquad = document.getElementById('badgeSquad');
       if (m.lineup_status === 'resmi') {
@@ -1624,34 +1902,279 @@ WEB_UI_HTML = """<!DOCTYPE html>
         badgeSquad.className = 'pill';
       }
 
-      const ph = (r.p_home * 100).toFixed(1), pd = (r.p_draw * 100).toFixed(1), pa = (r.p_away * 100).toFixed(1);
-      document.getElementById('barH').style.width = ph + '%';
-      document.getElementById('barD').style.width = pd + '%';
-      document.getElementById('barA').style.width = pa + '%';
+      const tabsOrder = availableModels.length
+        ? availableModels.map(x => x.id)
+        : Object.keys(modelsMap);
+      document.getElementById('resultModelTabs').innerHTML = tabsOrder
+        .filter(id => modelsMap[id])
+        .map(id => {
+          const meta = getModelMeta(id);
+          const lbl = meta ? meta.name : id;
+          return `<button type="button" class="model-tab-btn${id === activeId ? ' active' : ''}" onclick="selectResultModel('${esc(id)}')">${esc(lbl)}</button>`;
+        }).join('');
 
-      document.getElementById('oddH').textContent = r.odds_ms1.toFixed(2);
-      document.getElementById('oddD').textContent = r.odds_ms0.toFixed(2);
-      document.getElementById('oddA').textContent = r.odds_ms2.toFixed(2);
-      document.getElementById('probH').textContent = `%${ph} (${altTag}: ${el.odds_ms1.toFixed(2)})`;
-      document.getElementById('probD').textContent = `%${pd} (${altTag}: ${el.odds_ms0.toFixed(2)})`;
-      document.getElementById('probA').textContent = `%${pa} (${altTag}: ${el.odds_ms2.toFixed(2)})`;
+      document.getElementById('resModelInfo').innerHTML = renderModelExplainHtml(getModelMeta(activeId), activeId);
 
+      const view1x2 = document.getElementById('view1x2');
+      const viewOu = document.getElementById('viewOverUnder');
+      const viewGr = document.getElementById('viewGoalRange');
+      const viewBt = document.getElementById('viewBtts');
+      view1x2.classList.add('hidden');
+      viewOu.classList.add('hidden');
+      viewGr.classList.add('hidden');
+      viewBt.classList.add('hidden');
+
+      const renderOuCardHtml = (lo, titleText, isPrimary) => {
+        const oPct = (lo.p_over * 100).toFixed(1);
+        const uPct = (lo.p_under * 100).toFixed(1);
+        const overWin = lo.p_over >= lo.p_under;
+        return `<div class="ou-card${isPrimary ? ' primary' : ''}">
+          <div class="ou-head">
+            <span>${esc(titleText)}</span>
+            <span class="pill">${esc(lo.pick)} (%${(lo.pick_prob * 100).toFixed(1)})</span>
+          </div>
+          <div class="prob-bar" style="height:8px;margin:6px 0;">
+            <div class="seg-h" style="width:${oPct}%;"></div>
+            <div class="seg-a" style="width:${uPct}%;"></div>
+          </div>
+          <div class="ou-sides">
+            <div class="ou-side${overWin ? ' win' : ''}">
+              <div class="ou-side-lbl">${esc(lo.over_code)} · Üst</div>
+              <div class="ou-side-val">%${oPct}</div>
+              <div class="odd-prob">Adil Oran: ${Number(lo.odds_over).toFixed(2)}</div>
+            </div>
+            <div class="ou-side${!overWin ? ' win' : ''}">
+              <div class="ou-side-lbl">${esc(lo.under_code)} · Alt</div>
+              <div class="ou-side-val">%${uPct}</div>
+              <div class="odd-prob">Adil Oran: ${Number(lo.odds_under).toFixed(2)}</div>
+            </div>
+          </div>
+        </div>`;
+      };
+
+      if (activeId === 'kitsune-ou-v1' && modelsMap['kitsune-ou-v1']) {
+        viewOu.classList.remove('hidden');
+        const ou = modelsMap['kitsune-ou-v1'];
+        document.getElementById('badgeArgmax').textContent = `2.5 Ana: ${ou.pick_label} (${ou.pick})`;
+        document.getElementById('badgeBalanced').textContent = `En Güçlü: ${ou.balanced_label}`;
+
+        const pOverPct = (ou.p_over * 100).toFixed(1);
+        const pUnderPct = (ou.p_under * 100).toFixed(1);
+        document.getElementById('barOuOver').style.width = pOverPct + '%';
+        document.getElementById('barOuUnder').style.width = pUnderPct + '%';
+        const gShift = Number(ou.squad_goal_shift || 0);
+        const shiftTxt = gShift ? ` · Kadro Gol Kayması: ${gShift >= 0 ? '+' : ''}${gShift.toFixed(2)}` : '';
+        const teamExpTxt = (ou.expected_home_goals !== undefined && ou.expected_away_goals !== undefined)
+          ? ` (Ev: ${Number(ou.expected_home_goals).toFixed(2)} · Dep: ${Number(ou.expected_away_goals).toFixed(2)})`
+          : '';
+        document.getElementById('ouMetaLine').textContent =
+          `Beklenen Toplam Gol: ${Number(ou.expected_total_goals).toFixed(2)}${teamExpTxt} · 2.5 Üst %${pOverPct} / 2.5 Alt %${pUnderPct}${shiftTxt}`;
+
+        const lineOrder = ['1.5', '2.5', '3.5', '4.5'];
+        document.getElementById('ouLinesGrid').innerHTML = lineOrder
+          .filter(ln => ou.lines && ou.lines[ln])
+          .map(ln => renderOuCardHtml(ou.lines[ln], `${ln} Alt / Üst`, ln === '2.5'))
+          .join('');
+
+        const tl = ou.team_lines || {};
+        const teamCards = [];
+        for (const [sideKey, sideTitle] of [['home', 'Ev Sahibi'], ['away', 'Deplasman']]) {
+          for (const ln of ['0.5', '1.5']) {
+            if (tl[sideKey] && tl[sideKey][ln]) {
+              teamCards.push(renderOuCardHtml(tl[sideKey][ln], `${sideTitle} ${ln} Alt / Üst`, ln === '0.5'));
+            }
+          }
+        }
+        document.getElementById('ouTeamLinesGrid').innerHTML = teamCards.join('');
+      } else if (activeId === 'kitsune-btts-v1' && modelsMap['kitsune-btts-v1']) {
+        viewBt.classList.remove('hidden');
+        const bt = modelsMap['kitsune-btts-v1'];
+        document.getElementById('badgeArgmax').textContent = `KG Tahmini: ${bt.pick} (${bt.pick_code})`;
+        document.getElementById('badgeBalanced').textContent = `Senaryo: ${bt.balanced_label}`;
+
+        const yesPct = (bt.p_yes * 100).toFixed(1);
+        const noPct = (bt.p_no * 100).toFixed(1);
+        document.getElementById('barBttsYes').style.width = yesPct + '%';
+        document.getElementById('barBttsNo').style.width = noPct + '%';
+        document.getElementById('bttsMetaLine').textContent =
+          `Beklenen Gol -> Ev: ${Number(bt.expected_home_goals).toFixed(2)} · Dep: ${Number(bt.expected_away_goals).toFixed(2)} · KG Var %${yesPct} / KG Yok %${noPct}`;
+
+        const yesWin = bt.p_yes >= bt.p_no;
+        document.getElementById('bttsCardsGrid').innerHTML = `
+          <div class="odd-box" style="${yesWin ? 'border-color:rgba(141,223,174,.55);' : ''}">
+            <div class="odd-title">KG Var (İki Takım da Gol Atar)</div>
+            <div class="odd-val">${Number(bt.odds_yes).toFixed(2)}</div>
+            <div class="odd-prob">%${yesPct} Olasılık</div>
+          </div>
+          <div class="odd-box" style="${!yesWin ? 'border-color:rgba(159,186,245,.55);' : ''}">
+            <div class="odd-title">KG Yok (En Az Biri Gol Atamaz)</div>
+            <div class="odd-val">${Number(bt.odds_no).toFixed(2)}</div>
+            <div class="odd-prob">%${noPct} Olasılık</div>
+          </div>
+        `;
+
+        document.getElementById('bttsTeamScoreGrid').innerHTML = `
+          <div class="gr-chip">
+            <div class="gr-chip-title">Ev Sahibi Gol Atar (1+)</div>
+            <div class="gr-chip-prob">%${(bt.p_home_scores * 100).toFixed(1)}</div>
+            <div class="odd-prob">Adil Oran: ${Number(bt.odds_home_scores).toFixed(2)}</div>
+          </div>
+          <div class="gr-chip">
+            <div class="gr-chip-title">Deplasman Gol Atar (1+)</div>
+            <div class="gr-chip-prob">%${(bt.p_away_scores * 100).toFixed(1)}</div>
+            <div class="odd-prob">Adil Oran: ${Number(bt.odds_away_scores).toFixed(2)}</div>
+          </div>
+        `;
+
+        const sc = bt.scenarios || {};
+        const scOrder = ['both', 'home_only', 'away_only', 'none'];
+        document.getElementById('bttsScenariosGrid').innerHTML = scOrder
+          .filter(k => sc[k])
+          .map(k => {
+            const obj = sc[k];
+            const isBest = bt.balanced_pick === k;
+            return `<div class="gr-chip${isBest ? ' win' : ''}">
+              <div class="gr-chip-title">${esc(obj.label.split(' (')[0])}</div>
+              <div class="gr-chip-prob">%${(obj.prob * 100).toFixed(1)}</div>
+              <div class="odd-prob">Oran: ${Number(obj.odds).toFixed(2)}</div>
+            </div>`;
+          }).join('');
+      } else if (activeId === 'kitsune-goal-range-v1' && modelsMap['kitsune-goal-range-v1']) {
+        viewGr.classList.remove('hidden');
+        const gr = modelsMap['kitsune-goal-range-v1'];
+        document.getElementById('badgeArgmax').textContent = `Ayrık Tercih: ${gr.pick_label} (%${(gr.pick_prob * 100).toFixed(1)})`;
+        document.getElementById('badgeBalanced').textContent = `Esnek: ${gr.balanced_label}`;
+
+        const dj = gr.disjoint_ranges || {};
+        document.getElementById('barGr01').style.width = ((dj['0-1']?.prob || 0) * 100).toFixed(1) + '%';
+        document.getElementById('barGr23').style.width = ((dj['2-3']?.prob || 0) * 100).toFixed(1) + '%';
+        document.getElementById('barGr45').style.width = ((dj['4-5']?.prob || 0) * 100).toFixed(1) + '%';
+        document.getElementById('barGr6p').style.width = ((dj['6+']?.prob || 0) * 100).toFixed(1) + '%';
+        document.getElementById('grMetaLine').textContent =
+          `Beklenen Toplam Gol: ${Number(gr.expected_total_goals).toFixed(2)} · Mavi: 0-1 · Yeşil: 2-3 · Sarı: 4-5 · Açık Yeşil: 6+`;
+
+        const djOrder = ['0-1', '2-3', '4-5', '6+'];
+        document.getElementById('grDisjointGrid').innerHTML = djOrder
+          .filter(k => dj[k])
+          .map(k => {
+            const obj = dj[k];
+            const isBest = gr.pick === k;
+            return `<div class="gr-chip${isBest ? ' win' : ''}">
+              <div class="gr-chip-title">${esc(obj.label)}</div>
+              <div class="gr-chip-prob">%${(obj.prob * 100).toFixed(1)}</div>
+              <div class="odd-prob">Oran: ${Number(obj.odds).toFixed(2)}</div>
+            </div>`;
+          }).join('');
+
+        const pop = gr.popular_ranges || {};
+        const popOrder = ['0-2', '1-2', '1-3', '2-4', '3-4', '3-5', '3-6', '4-5', '4-6'];
+        document.getElementById('grPopularGrid').innerHTML = popOrder
+          .filter(k => pop[k])
+          .map(k => {
+            const obj = pop[k];
+            const isBest = gr.balanced_pick === k;
+            return `<div class="gr-chip${isBest ? ' win' : ''}">
+              <div class="gr-chip-title">${esc(obj.label)}</div>
+              <div class="gr-chip-prob">%${(obj.prob * 100).toFixed(1)}</div>
+              <div class="odd-prob">Oran: ${Number(obj.odds).toFixed(2)}</div>
+            </div>`;
+          }).join('');
+
+        const ex = gr.exact_goals || {};
+        const exOrder = ['0', '1', '2', '3', '4', '5', '6+'];
+        document.getElementById('grExactGrid').innerHTML = exOrder
+          .filter(k => ex[k] !== undefined)
+          .map(k => {
+            const p = Number(ex[k]);
+            return `<div class="gr-chip">
+              <div class="gr-chip-title">${esc(k)} Gol</div>
+              <div class="gr-chip-prob">%${(p * 100).toFixed(1)}</div>
+              <div class="odd-prob">Oran: ${(1.0 / Math.max(p, 1e-6)).toFixed(2)}</div>
+            </div>`;
+          }).join('');
+      } else {
+        view1x2.classList.remove('hidden');
+        const main1x2Id = activeId === 'kitsune-elo-v1' ? 'kitsune-elo-v1' : 'kitsune-rich-v1';
+        const altId = main1x2Id === 'kitsune-rich-v1' ? 'kitsune-elo-v1' : 'kitsune-rich-v1';
+        const richRaw = modelsMap[main1x2Id] || modelsMap['kitsune-rich-v1'];
+        const r = applyDrawMargin(richRaw, dm);
+        const el = applyDrawMargin(modelsMap[altId] || richRaw, dm);
+        const altTag = altId === 'kitsune-elo-v1' ? 'Elo' : 'Rich';
+
+        document.getElementById('badgeArgmax').textContent = `Standart: ${r.argmax_label}`;
+        document.getElementById('badgeBalanced').textContent = `Dengeli: ${r.balanced_label}`;
+
+        const ph = (r.p_home * 100).toFixed(1), pd = (r.p_draw * 100).toFixed(1), pa = (r.p_away * 100).toFixed(1);
+        document.getElementById('barH').style.width = ph + '%';
+        document.getElementById('barD').style.width = pd + '%';
+        document.getElementById('barA').style.width = pa + '%';
+
+        document.getElementById('oddH').textContent = r.odds_ms1.toFixed(2);
+        document.getElementById('oddD').textContent = r.odds_ms0.toFixed(2);
+        document.getElementById('oddA').textContent = r.odds_ms2.toFixed(2);
+        document.getElementById('probH').textContent = `%${ph} (${altTag}: ${el.odds_ms1.toFixed(2)})`;
+        document.getElementById('probD').textContent = `%${pd} (${altTag}: ${el.odds_ms0.toFixed(2)})`;
+        document.getElementById('probA').textContent = `%${pa} (${altTag}: ${el.odds_ms2.toFixed(2)})`;
+      }
+
+      const expGoals = kf.expected_total_goals ?? modelsMap['kitsune-ou-v1']?.expected_total_goals;
       const shiftVal = kf.squad_elo_shift ?? 0;
       const shiftStr = (shiftVal >= 0 ? '+' : '') + Number(shiftVal).toFixed(1);
       const stats = [
         ['Ev Elo', kf.elo_home?.toFixed(0) ?? '-'],
         ['Dep Elo', kf.elo_away?.toFixed(0) ?? '-'],
         ['Elo Farkı', (kf.elo_cross_diff >= 0 ? '+' : '') + (kf.elo_cross_diff?.toFixed(1) ?? '-')],
+        ['Beklenen Gol', expGoals !== undefined && expGoals !== null ? Number(expGoals).toFixed(2) : '-'],
         ['Kadro Etkisi', shiftStr],
         ['Ev Gol (EWM)', kf.home_goals_for_ewm?.toFixed(2) ?? '-'],
         ['Dep Gol (EWM)', kf.away_goals_for_ewm?.toFixed(2) ?? '-'],
-        ['H2H', `${kf.h2h_matches} maç (${kf.h2h_home_gd_shrunk ?? 0})`],
+        ['H2H', `${kf.h2h_matches ?? 0} maç (${kf.h2h_home_gd_shrunk ?? 0})`],
       ];
       document.getElementById('statsGrid').innerHTML = stats.map(
         ([k, v]) => `<div class="stat-item"><div class="stat-k">${k}</div><div class="stat-v">${v}</div></div>`
       ).join('');
 
-      renderLineup(data.lineup, richRaw, kf);
+      const qCards = [];
+      if (modelsMap['kitsune-rich-v1']) {
+        const rSum = applyDrawMargin(modelsMap['kitsune-rich-v1'], dm);
+        qCards.push(`<button type="button" class="quick-card" onclick="selectResultModel('kitsune-rich-v1')">
+          <div class="odd-title">1X2 · Kitsune Rich v1</div>
+          <div class="stat-v">${esc(rSum.balanced_label)}</div>
+          <div class="odd-prob">%${(rSum.p_home*100).toFixed(0)} / %${(rSum.p_draw*100).toFixed(0)} / %${(rSum.p_away*100).toFixed(0)}</div>
+        </button>`);
+      }
+      if (modelsMap['kitsune-ou-v1']) {
+        const ouSum = modelsMap['kitsune-ou-v1'];
+        qCards.push(`<button type="button" class="quick-card" onclick="selectResultModel('kitsune-ou-v1')">
+          <div class="odd-title">Alt/Üst · Kitsune Alt/Üst v1</div>
+          <div class="stat-v">${esc(ouSum.pick_label)} (${esc(ouSum.pick)})</div>
+          <div class="odd-prob">2.5Ü %${(ouSum.p_over*100).toFixed(1)} · 2.5A %${(ouSum.p_under*100).toFixed(1)}</div>
+        </button>`);
+      }
+      if (modelsMap['kitsune-goal-range-v1']) {
+        const grSum = modelsMap['kitsune-goal-range-v1'];
+        const p12 = grSum.popular_ranges?.['1-2']?.prob;
+        const p02 = grSum.popular_ranges?.['0-2']?.prob;
+        qCards.push(`<button type="button" class="quick-card" onclick="selectResultModel('kitsune-goal-range-v1')">
+          <div class="odd-title">Gol Aralığı · Kitsune v1</div>
+          <div class="stat-v">${esc(grSum.pick_label)} (%${(grSum.pick_prob*100).toFixed(1)})</div>
+          <div class="odd-prob">1-2: %${p12 ? (p12*100).toFixed(1) : '-'} · 0-2: %${p02 ? (p02*100).toFixed(1) : '-'}</div>
+        </button>`);
+      }
+      if (modelsMap['kitsune-btts-v1']) {
+        const btSum = modelsMap['kitsune-btts-v1'];
+        qCards.push(`<button type="button" class="quick-card" onclick="selectResultModel('kitsune-btts-v1')">
+          <div class="odd-title">KG Var/Yok · Kitsune v1</div>
+          <div class="stat-v">${esc(btSum.pick_label)} (%${(btSum.pick_prob*100).toFixed(1)})</div>
+          <div class="odd-prob">Var %${(btSum.p_yes*100).toFixed(1)} · Yok %${(btSum.p_no*100).toFixed(1)}</div>
+        </button>`);
+      }
+      document.getElementById('allModelsOverview').innerHTML = qCards.length
+        ? `<div class="quick-summary-grid">${qCards.join('')}</div>`
+        : '';
+
+      const lineupBase = modelsMap['kitsune-rich-v1'] || modelsMap[activeId] || {};
+      renderLineup(data.lineup, lineupBase, kf);
     }
 
     function renderLineup(lineup, richRaw, kf) {
@@ -1884,6 +2407,7 @@ def create_http_server(service: KitsuneAPIService, host: str = "127.0.0.1", port
                                 "created": 1763490000,
                                 "owned_by": m["owned_by"],
                                 "name": m["name"],
+                                "predicts": m.get("predicts", ""),
                                 "tagline": m["tagline"],
                                 "badge": m["badge"],
                                 "version": m["version"],
