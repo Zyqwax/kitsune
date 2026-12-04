@@ -79,7 +79,7 @@ function crestHtml(url, name, large = false) {
 }
 
 function pickLabel(code) {
-  return { H: 'Ev Sahibi (MS1)', D: 'Beraberlik (MS0)', A: 'Deplasman (MS2)' }[code] || code;
+  return { H: 'Ev sahibi (MS1)', D: 'Beraberlik (MS0)', A: 'Deplasman (MS2)' }[code] || code;
 }
 
 function formatKickoffTr(iso) {
@@ -100,13 +100,13 @@ function showSelectScreen() {
   activeHistoryId = null;
   document.getElementById('screenSelect').classList.remove('hidden');
   document.getElementById('screenPredict').classList.add('hidden');
-  document.getElementById('topbarTitle').textContent = 'Maç Seçimi';
-  document.title = 'Maç Seçimi · Kitsune';
+  document.getElementById('topbarTitle').textContent = 'Maç seçimi';
+  document.title = 'Maç seçimi · Kitsune';
   renderHistory();
   toggleSidebar(false);
 }
 
-function showPredictScreen(title = 'Tahmin Onayı') {
+function showPredictScreen(title = 'Tahmin onayı') {
   document.getElementById('screenSelect').classList.add('hidden');
   document.getElementById('screenPredict').classList.remove('hidden');
   document.getElementById('topbarTitle').textContent = title;
@@ -121,12 +121,12 @@ function updateQuotaUI(q) {
   authState.remaining = q.remaining ?? Math.max(0, authState.daily_limit - authState.used_today);
   const pct = Math.max(0, Math.min(100, (authState.remaining / Math.max(1, authState.daily_limit)) * 100));
   document.getElementById('quotaNum').textContent = `${authState.remaining} / ${authState.daily_limit}`;
-  document.getElementById('quotaFill').style.width = pct + '%';
+  document.getElementById('quotaFill').style.setProperty('--quota-scale', (pct / 100).toFixed(4));
   document.getElementById('quotaSub').textContent = authState.authenticated
     ? (authState.role === 'admin' ? `Admin · Günlük ${authState.daily_limit} hak` : `Üye · Günlük ${authState.daily_limit} hak`)
     : 'Misafir · 3/gün (Üye: 20/gün)';
-  document.getElementById('mobileQuotaBadge').textContent = `Kalan Hak: ${authState.remaining}/${authState.daily_limit}`;
-  document.getElementById('predictQuotaHint').textContent = `Kalan Hak: ${authState.remaining} / ${authState.daily_limit}`;
+  document.getElementById('mobileQuotaBadge').textContent = `Kalan hak: ${authState.remaining} / ${authState.daily_limit}`;
+  document.getElementById('predictQuotaHint').textContent = `Kalan hak: ${authState.remaining} / ${authState.daily_limit}`;
   document.getElementById('authUserLabel').textContent = authState.authenticated ? `@${authState.username}` : 'Misafir';
   const authBtn = document.getElementById('authActionBtn');
   if (authState.authenticated) {
@@ -141,14 +141,14 @@ function updateQuotaUI(q) {
 function renderHistory() {
   const box = document.getElementById('historyList');
   if (!historyItems.length) {
-    box.innerHTML = '<div class="hist-empty">Henüz kayıtlı tahmin yok.</div>';
+    box.innerHTML = '<div class="hist-empty">Henüz kayıtlı tahmin yok</div>';
     return;
   }
   box.innerHTML = historyItems.map((h, i) => {
     const cls = activeHistoryId === h.id ? ' active' : '';
     return `<button type="button" class="hist-item${cls}" onclick="openHistoryItem(${i})">
       <div class="hist-title">${esc(displayTeamName(h.home_label))} vs ${esc(displayTeamName(h.away_label))}</div>
-      <div class="hist-sub"><span>${esc(h.pick_label)}</span><span>%${(Number(h.p_home)*100).toFixed(0)}</span></div>
+      <div class="hist-sub"><span>${esc(h.pick_label)}</span><span>%${(Number(h.p_home)*100).toFixed(1)}</span></div>
     </button>`;
   }).join('');
 }
@@ -195,7 +195,7 @@ function setAuthMode(mode) {
   authMode = mode;
   document.getElementById('tabLogin').classList.toggle('active', mode === 'login');
   document.getElementById('tabReg').classList.toggle('active', mode === 'register');
-  document.getElementById('authSubmitBtn').textContent = mode === 'login' ? 'Giriş Yap' : 'Kayıt Ol';
+  document.getElementById('authSubmitBtn').textContent = mode === 'login' ? 'Giriş yap' : 'Kayıt ol';
 }
 
 async function submitAuth() {
@@ -274,7 +274,7 @@ async function initApp() {
     allLeagues = tData.leagues || {};
     const sel = document.getElementById('leagueSel');
     const entries = Object.entries(tData.leagues || {});
-    sel.add(new Option('UEFA — Avrupa Kupaları', 'UEFA', true, true));
+    sel.add(new Option('UEFA — Avrupa kupaları', 'UEFA', true, true));
     for (const [code, name] of entries) {
       if (code !== 'UEFA') sel.add(new Option(name, code));
     }
@@ -295,7 +295,7 @@ async function loadFixtures() {
   const box = document.getElementById('fixtureList');
   const lg = document.getElementById('fixtureLeagueSel').value;
   const q = document.getElementById('fixtureSearch').value.trim();
-  box.innerHTML = '<div class="fx-empty">Fikstürler yükleniyor…</div>';
+  box.innerHTML = '<div class="fx-empty">Fikstürler yükleniyor</div>';
   try {
     const res = await apiFetch(`/v1/fixtures?league=${encodeURIComponent(lg)}&q=${encodeURIComponent(q)}`);
     const data = await parseJsonSafe(res);
@@ -310,7 +310,7 @@ async function loadFixtures() {
 function renderFixtures(fixtures) {
   const box = document.getElementById('fixtureList');
   if (!fixtures.length) {
-    box.innerHTML = '<div class="fx-empty">Gelecek maç bulunamadı.</div>';
+    box.innerHTML = '<div class="fx-empty">Gelecek maç bulunamadı</div>';
     return;
   }
   box.innerHTML = fixtures.map((fx, idx) => {
@@ -358,18 +358,18 @@ function selectManualMatch() {
   errBox.classList.add('hidden');
   const home = teamValue('homeInput'), away = teamValue('awayInput');
   if (!home || !away) {
-    errBox.textContent = 'Lütfen iki takımı da girin.';
+    errBox.textContent = 'Lütfen iki takımı da girin';
     errBox.classList.remove('hidden');
     return;
   }
   if (home.toLocaleLowerCase('tr-TR') === away.toLocaleLowerCase('tr-TR')) {
-    errBox.textContent = 'Ev sahibi ve deplasman takımları farklı olmalı.';
+    errBox.textContent = 'Ev sahibi ve deplasman takımları farklı olmalı';
     errBox.classList.remove('hidden');
     return;
   }
   const koRaw = document.getElementById('kickoffInput').value;
   if (!koRaw) {
-    errBox.textContent = 'Lütfen maç saatini girin.';
+    errBox.textContent = 'Lütfen maç saatini girin';
     errBox.classList.remove('hidden');
     return;
   }
@@ -389,7 +389,7 @@ function selectManualMatch() {
     document.getElementById('awayInput').value.trim(),
     '', '', formatKickoffTr(manualDraft.kickoff_utc)
   );
-  showPredictScreen('Tahmin Onayı');
+  showPredictScreen('Tahmin onayı');
 }
 
 function filterTeams() {
@@ -451,7 +451,7 @@ async function runPredict(useCustomLineup = false) {
         include_lineup: true,
       };
     } else {
-      throw new Error('Önce bir maç seçin.');
+      throw new Error('Önce bir maç seçin');
     }
     if (useCustomLineup) body.custom_lineup = collectCustomLineup();
 
@@ -520,13 +520,13 @@ function renderPrediction(data, overrideDm = null) {
 
   const badgeSquad = document.getElementById('badgeSquad');
   if (m.lineup_status === 'resmi') {
-    badgeSquad.textContent = 'Resmi Kadro';
+    badgeSquad.textContent = 'Resmi kadro';
     badgeSquad.className = 'pill pill-ok';
   } else if (m.lineup_status === 'beklenen') {
-    badgeSquad.textContent = 'Tahmini Kadro';
+    badgeSquad.textContent = 'Tahmini kadro';
     badgeSquad.className = 'pill pill-warn';
   } else {
-    badgeSquad.textContent = 'Kadro Yok';
+    badgeSquad.textContent = 'Kadro yok';
     badgeSquad.className = 'pill';
   }
 
@@ -561,7 +561,7 @@ function renderPrediction(data, overrideDm = null) {
         <span>${esc(titleText)}</span>
         <span class="pill">${esc(lo.pick)} (%${(lo.pick_prob * 100).toFixed(1)})</span>
       </div>
-      <div class="prob-bar" style="height:8px;margin:6px 0;">
+      <div class="prob-bar compact">
         <div class="seg-h" style="width:${oPct}%;"></div>
         <div class="seg-a" style="width:${uPct}%;"></div>
       </div>
@@ -569,12 +569,10 @@ function renderPrediction(data, overrideDm = null) {
         <div class="ou-side${overWin ? ' win' : ''}">
           <div class="ou-side-lbl">${esc(lo.over_code)} · Üst</div>
           <div class="ou-side-val">%${oPct}</div>
-          <div class="odd-prob">Adil Oran: ${Number(lo.odds_over).toFixed(2)}</div>
         </div>
         <div class="ou-side${!overWin ? ' win' : ''}">
           <div class="ou-side-lbl">${esc(lo.under_code)} · Alt</div>
           <div class="ou-side-val">%${uPct}</div>
-          <div class="odd-prob">Adil Oran: ${Number(lo.odds_under).toFixed(2)}</div>
         </div>
       </div>
     </div>`;
@@ -583,8 +581,8 @@ function renderPrediction(data, overrideDm = null) {
   if (activeId === 'kitsune-pulse-v1' && modelsMap['kitsune-pulse-v1']) {
     viewOu.classList.remove('hidden');
     const ou = modelsMap['kitsune-pulse-v1'];
-    document.getElementById('badgeArgmax').textContent = `2.5 Ana: ${ou.pick_label} (${ou.pick})`;
-    document.getElementById('badgeBalanced').textContent = `En Güçlü: ${ou.balanced_label}`;
+    document.getElementById('badgeArgmax').textContent = `2.5 ana: ${ou.pick_label} (${ou.pick})`;
+    document.getElementById('badgeBalanced').textContent = `En güçlü: ${ou.balanced_label}`;
 
     const pOverPct = (ou.p_over * 100).toFixed(1);
     const pUnderPct = (ou.p_under * 100).toFixed(1);
@@ -601,7 +599,7 @@ function renderPrediction(data, overrideDm = null) {
 
     const tl = ou.team_lines || {};
     const teamCards = [];
-    for (const [sideKey, sideTitle] of [['home', 'Ev Sahibi'], ['away', 'Deplasman']]) {
+    for (const [sideKey, sideTitle] of [['home', 'Ev sahibi'], ['away', 'Deplasman']]) {
       for (const ln of ['0.5', '1.5']) {
         if (tl[sideKey] && tl[sideKey][ln]) {
           teamCards.push(renderOuCardHtml(tl[sideKey][ln], `${sideTitle} ${ln} Alt / Üst`, ln === '0.5'));
@@ -624,15 +622,13 @@ function renderPrediction(data, overrideDm = null) {
 
     const yesWin = bt.p_yes >= bt.p_no;
     document.getElementById('bttsCardsGrid').innerHTML = `
-      <div class="odd-box" style="${yesWin ? 'border-color:var(--accent-border);' : ''}">
+      <div class="odd-box${yesWin ? ' win' : ''}">
         <div class="odd-title">KG Var</div>
-        <div class="odd-val">${Number(bt.odds_yes).toFixed(2)}</div>
-        <div class="odd-prob">%${yesPct} Olasılık</div>
+        <div class="odd-val">%${yesPct}</div>
       </div>
-      <div class="odd-box" style="${!yesWin ? 'border-color:var(--draw-border);' : ''}">
+      <div class="odd-box${!yesWin ? ' win' : ''}">
         <div class="odd-title">KG Yok</div>
-        <div class="odd-val">${Number(bt.odds_no).toFixed(2)}</div>
-        <div class="odd-prob">%${noPct} Olasılık</div>
+        <div class="odd-val">%${noPct}</div>
       </div>
     `;
 
@@ -640,12 +636,10 @@ function renderPrediction(data, overrideDm = null) {
       <div class="gr-chip">
         <div class="gr-chip-title">Ev sahibi gol atar</div>
         <div class="gr-chip-prob">%${(bt.p_home_scores * 100).toFixed(1)}</div>
-        <div class="odd-prob">Adil Oran: ${Number(bt.odds_home_scores).toFixed(2)}</div>
       </div>
       <div class="gr-chip">
         <div class="gr-chip-title">Deplasman gol atar</div>
         <div class="gr-chip-prob">%${(bt.p_away_scores * 100).toFixed(1)}</div>
-        <div class="odd-prob">Adil Oran: ${Number(bt.odds_away_scores).toFixed(2)}</div>
       </div>
     `;
 
@@ -659,7 +653,6 @@ function renderPrediction(data, overrideDm = null) {
         return `<div class="gr-chip${isBest ? ' win' : ''}">
           <div class="gr-chip-title">${esc(obj.label.split(' (')[0])}</div>
           <div class="gr-chip-prob">%${(obj.prob * 100).toFixed(1)}</div>
-          <div class="odd-prob">Oran: ${Number(obj.odds).toFixed(2)}</div>
         </div>`;
       }).join('');
   } else if (activeId === 'kitsune-spectrum-v1' && modelsMap['kitsune-spectrum-v1']) {
@@ -685,7 +678,6 @@ function renderPrediction(data, overrideDm = null) {
         return `<div class="gr-chip${isBest ? ' win' : ''}">
           <div class="gr-chip-title">${esc(obj.label)}</div>
           <div class="gr-chip-prob">%${(obj.prob * 100).toFixed(1)}</div>
-          <div class="odd-prob">Oran: ${Number(obj.odds).toFixed(2)}</div>
         </div>`;
       }).join('');
 
@@ -699,7 +691,6 @@ function renderPrediction(data, overrideDm = null) {
         return `<div class="gr-chip${isBest ? ' win' : ''}">
           <div class="gr-chip-title">${esc(obj.label)}</div>
           <div class="gr-chip-prob">%${(obj.prob * 100).toFixed(1)}</div>
-          <div class="odd-prob">Oran: ${Number(obj.odds).toFixed(2)}</div>
         </div>`;
       }).join('');
 
@@ -710,9 +701,8 @@ function renderPrediction(data, overrideDm = null) {
       .map(k => {
         const p = Number(ex[k]);
         return `<div class="gr-chip">
-          <div class="gr-chip-title">${esc(k)} Gol</div>
+          <div class="gr-chip-title">${esc(k)} gol</div>
           <div class="gr-chip-prob">%${(p * 100).toFixed(1)}</div>
-          <div class="odd-prob">Oran: ${(1.0 / Math.max(p, 1e-6)).toFixed(2)}</div>
         </div>`;
       }).join('');
   } else {
@@ -729,12 +719,16 @@ function renderPrediction(data, overrideDm = null) {
     document.getElementById('barD').style.width = pd + '%';
     document.getElementById('barA').style.width = pa + '%';
 
-    document.getElementById('oddH').textContent = r.odds_ms1.toFixed(2);
-    document.getElementById('oddD').textContent = r.odds_ms0.toFixed(2);
-    document.getElementById('oddA').textContent = r.odds_ms2.toFixed(2);
-    document.getElementById('probH').textContent = `%${ph}`;
-    document.getElementById('probD').textContent = `%${pd}`;
-    document.getElementById('probA').textContent = `%${pa}`;
+    document.getElementById('oddH').textContent = `%${ph}`;
+    document.getElementById('oddD').textContent = `%${pd}`;
+    document.getElementById('oddA').textContent = `%${pa}`;
+
+    const lead = r.p_home >= r.p_draw && r.p_home >= r.p_away
+      ? 'H'
+      : (r.p_away >= r.p_draw && r.p_away >= r.p_home ? 'A' : 'D');
+    document.getElementById('oddBoxH')?.classList.toggle('win', lead === 'H');
+    document.getElementById('oddBoxD')?.classList.toggle('win', lead === 'D');
+    document.getElementById('oddBoxA')?.classList.toggle('win', lead === 'A');
   }
 
   const expGoals = kf.expected_total_goals ?? modelsMap['kitsune-pulse-v1']?.expected_total_goals;
@@ -755,7 +749,7 @@ function renderPrediction(data, overrideDm = null) {
       ${modelIconHtml('kitsune-rich-v1')}
       <div class="odd-title">1X2 · Kitsune Rich v1</div>
       <div class="stat-v">${esc(rSum.balanced_label)}</div>
-      <div class="odd-prob">%${(rSum.p_home*100).toFixed(0)} / %${(rSum.p_draw*100).toFixed(0)} / %${(rSum.p_away*100).toFixed(0)}</div>
+      <div class="odd-prob">%${(rSum.p_home*100).toFixed(1)} / %${(rSum.p_draw*100).toFixed(1)} / %${(rSum.p_away*100).toFixed(1)}</div>
     </button>`);
   }
   if (modelsMap['kitsune-pulse-v1']) {
@@ -773,7 +767,7 @@ function renderPrediction(data, overrideDm = null) {
     const p02 = grSum.popular_ranges?.['0-2']?.prob;
     qCards.push(`<button type="button" class="quick-card" onclick="selectResultModel('kitsune-spectrum-v1')">
       ${modelIconHtml('kitsune-spectrum-v1')}
-      <div class="odd-title">Gol Aralığı · Kitsune Spectrum v1</div>
+      <div class="odd-title">Gol aralığı · Kitsune Spectrum v1</div>
       <div class="stat-v">${esc(grSum.pick_label)} (%${(grSum.pick_prob*100).toFixed(1)})</div>
       <div class="odd-prob">1-2: %${p12 ? (p12*100).toFixed(1) : '-'} · 0-2: %${p02 ? (p02*100).toFixed(1) : '-'}</div>
     </button>`);
@@ -816,7 +810,7 @@ function renderLineup(lineup, richRaw, kf) {
     return;
   }
   card.classList.remove('hidden');
-  const statusText = lineup.status === 'resmi' ? 'Resmi Kadro' : 'Tahmini Kadro';
+  const statusText = lineup.status === 'resmi' ? 'Resmi kadro' : 'Tahmini kadro';
   const customNote = lineup.is_custom ? ' · Düzenlendi' : '';
   document.getElementById('lineupMeta').textContent = statusText + customNote;
 
@@ -860,12 +854,12 @@ function renderLineup(lineup, richRaw, kf) {
     const out = sideData?.out || [];
     const fm = sideData?.formation ? ` (${esc(sideData.formation)})` : '';
     return `<div class="squad-col">
-      <h3><span>${titlePrefix}: ${esc(sideData?.team_name || '')}${fm}</span><span class="hint">${starters.length} + ${bench.length}</span></h3>
+      <h3><span>${titlePrefix}: ${esc(sideData?.team_name || '')}${fm}</span><span class="meta-mono">${starters.length} + ${bench.length}</span></h3>
       <div class="squad-sub">İlk 11 (${starters.length})</div>
       ${starters.map(p => renderPlayer(p, side, 'starter')).join('') || '<div class="hint">Oyuncu yok</div>'}
       <div class="squad-sub">Yedekler (${bench.length})</div>
       ${bench.map(p => renderPlayer(p, side, 'bench')).join('') || '<div class="hint">Yedek yok</div>'}
-      ${out.length ? `<details style="margin-top:8px;padding-top:8px;"><summary class="hint">Diğer (${out.length})</summary>${out.map(p => renderPlayer(p, side, 'out')).join('')}</details>` : ''}
+      ${out.length ? `<details class="squad-out-details"><summary class="hint">Diğer (${out.length})</summary>${out.map(p => renderPlayer(p, side, 'out')).join('')}</details>` : ''}
     </div>`;
   };
 

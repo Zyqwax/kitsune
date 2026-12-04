@@ -6,7 +6,7 @@
   <title>Kitsune — Futbola verilerle bak</title>
   <meta name="description" content="Maçını seç, veriye dayalı futbol tahminlerini sade bir ekranda keşfet. Kitsune'yi üye olmadan dene." />
   <meta name="robots" content="index, follow" />
-  <meta name="theme-color" content="#14110F" />
+  <meta name="theme-color" content="#141415" />
   <meta property="og:type" content="website" />
   <meta property="og:locale" content="tr_TR" />
   <meta property="og:site_name" content="Kitsune" />
@@ -27,22 +27,73 @@
   <div id="landingPage" class="land-wrap">
     <header class="land-nav">
       <a href="/" class="brand" aria-label="Kitsune ana sayfa">
-        <span class="brand-mark"><img src="/logo.svg" width="40" height="40" alt="" /></span>
+        <span class="brand-mark"><img src="/logo.svg" width="28" height="28" alt="" /></span>
         kitsune
       </a>
-      <a href="/app" class="app-link">Uygulamayı aç <span aria-hidden="true">↗</span></a>
+      <a href="/app" class="app-link">
+        Uygulamayı aç
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17L17 7M8 7h9v9" /></svg>
+      </a>
     </header>
 
     <main class="land-main">
       <section class="hero" aria-labelledby="heroTitle">
         <div class="hero-copy">
-          <h1 id="heroTitle">Maçı seç.<br /><span>Tahmini gör.</span></h1>
-          <p>Futbol maçları için veriye dayalı tahminler, sade bir ekranda.</p>
-          <a href="/app" class="btn hero-button">Tahminlere başla <span aria-hidden="true">→</span></a>
-          <span class="guest-note">Üye olmadan deneyebilirsin.</span>
+          <h1 id="heroTitle">Maçı seç<br /><span>Tahmini gör</span></h1>
+          <p>16 lig ve UEFA kupalarında kadro duyarlı futbol olasılıkları ve adil oranlar</p>
+          <a href="/app" class="btn hero-button">
+            Tahminlere başla
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6" /></svg>
+          </a>
+          <span class="guest-note">Üye olmadan günde 3 tahmin</span>
         </div>
-        <div class="hero-mark" aria-hidden="true">
-          <img src="/logo.svg" width="260" height="260" alt="" />
+
+        <div class="hero-preview" aria-label="Örnek maç tahmini">
+          <div class="preview-top">
+            <span class="meta-mono">Süper Lig · Cum 19:00</span>
+            <span class="preview-status"><span class="status-dot ok" aria-hidden="true"></span>Resmi kadro</span>
+          </div>
+
+          <div class="preview-match">
+            <span>Galatasaray</span>
+            <span class="preview-vs">vs</span>
+            <span>Fenerbahçe</span>
+          </div>
+
+          <div class="preview-tabs" aria-hidden="true">
+            <div class="preview-tab active">Rich</div>
+            <div class="preview-tab">Elo</div>
+            <div class="preview-tab">Pulse</div>
+            <div class="preview-tab">Spectrum</div>
+            <div class="preview-tab">Sync</div>
+          </div>
+
+          <div class="preview-bar" aria-hidden="true">
+            <div class="preview-seg-h"></div>
+            <div class="preview-seg-d"></div>
+            <div class="preview-seg-a"></div>
+          </div>
+
+          <div class="preview-odds">
+            <div class="preview-odd win">
+              <div class="preview-odd-title">MS1 · Ev sahibi</div>
+              <div class="preview-odd-val">%51.4</div>
+            </div>
+            <div class="preview-odd">
+              <div class="preview-odd-title">MS0 · Beraberlik</div>
+              <div class="preview-odd-val">%25.8</div>
+            </div>
+            <div class="preview-odd">
+              <div class="preview-odd-title">MS2 · Deplasman</div>
+              <div class="preview-odd-val">%22.8</div>
+            </div>
+          </div>
+
+          <div class="preview-foot">
+            <span>Beklenen gol 2.84</span>
+            <span>2.5 Üst %58.2</span>
+            <span>KG Var %61.0</span>
+          </div>
         </div>
       </section>
 
@@ -50,23 +101,23 @@
         <h2 id="modelsTitle">Modeller</h2>
         <ul class="model-list">
           <li class="model-card">
-            <img class="model-symbol" src="/model-icons/rich.svg" width="52" height="52" alt="" />
+            <img class="model-symbol" src="/model-icons/rich.svg" width="40" height="40" alt="" />
             <div><h3>Rich</h3><p>Çok yönlü maç tahmini</p></div>
           </li>
           <li class="model-card">
-            <img class="model-symbol" src="/model-icons/elo.svg" width="52" height="52" alt="" />
+            <img class="model-symbol" src="/model-icons/elo.svg" width="40" height="40" alt="" />
             <div><h3>Elo</h3><p>Takım gücüne göre maç sonucu</p></div>
           </li>
           <li class="model-card">
-            <img class="model-symbol" src="/model-icons/pulse.svg" width="52" height="52" alt="" />
+            <img class="model-symbol" src="/model-icons/pulse.svg" width="40" height="40" alt="" />
             <div><h3>Pulse</h3><p>Maç ve takım Alt/Üst</p></div>
           </li>
           <li class="model-card">
-            <img class="model-symbol" src="/model-icons/spectrum.svg" width="52" height="52" alt="" />
+            <img class="model-symbol" src="/model-icons/spectrum.svg" width="40" height="40" alt="" />
             <div><h3>Spectrum</h3><p>Toplam gol aralığı</p></div>
           </li>
           <li class="model-card">
-            <img class="model-symbol" src="/model-icons/sync.svg" width="52" height="52" alt="" />
+            <img class="model-symbol" src="/model-icons/sync.svg" width="40" height="40" alt="" />
             <div><h3>Sync</h3><p>Karşılıklı gol olasılığı</p></div>
           </li>
         </ul>

@@ -3,11 +3,11 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Maç Seçimi · Kitsune</title>
+  <title>Maç seçimi · Kitsune</title>
   <meta name="description" content="16 hedef lig ve UEFA kupalarında T-45dk / T-24s sızıntısız zaman kesimi, canlı fikstür seçimi ve maç günü kadrosuyla 1X2 futbol tahmin olasılıkları." />
   <meta name="keywords" content="futbol tahmin, 1X2 olasılık, maç tahmini, Elo futbol, maç günü kadrosu, Kitsune" />
   <meta name="robots" content="index, follow" />
-  <meta name="theme-color" content="#14110F" />
+  <meta name="theme-color" content="#141415" />
   <meta property="og:type" content="website" />
   <meta property="og:locale" content="tr_TR" />
   <meta property="og:site_name" content="Kitsune" />
@@ -29,24 +29,32 @@
     <div id="sidebarBackdrop" class="side-backdrop" onclick="toggleSidebar(false)"></div>
     <aside id="sidebar" class="sidebar">
       <div class="brand-row">
-        <a href="/" class="brand" style="color:inherit; text-decoration:none;">
-          <span class="brand-mark"><img src="/logo.svg" width="40" height="40" alt="" /></span>
+        <a href="/" class="brand">
+          <span class="brand-mark"><img src="/logo.svg" width="28" height="28" alt="" /></span>
           kitsune
         </a>
-        <button type="button" class="menu-btn" onclick="toggleSidebar(false)" aria-label="Menüyü kapat">✕</button>
+        <button type="button" class="menu-btn" onclick="toggleSidebar(false)" aria-label="Menüyü kapat">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12" /></svg>
+        </button>
       </div>
-      <button type="button" id="newPredictionSideBtn" class="new-btn" onclick="showSelectScreen()">＋ Yeni Tahmin</button>
-      <div class="side-label">Geçmiş Tahminler</div>
+
+      <button type="button" id="newPredictionSideBtn" class="new-btn" onclick="showSelectScreen()">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+        Yeni tahmin
+      </button>
+
+      <div class="side-label">Geçmiş tahminler</div>
       <div id="historyList" class="history-list">
-        <div class="hist-empty">Henüz tahmin yapılmadı.</div>
+        <div class="hist-empty">Henüz tahmin yapılmadı</div>
       </div>
+
       <div class="side-footer">
         <div id="quotaBox" class="quota-box">
           <div class="quota-top">
-            <span>Günlük Tahmin Hakkı</span>
+            <span>Günlük tahmin hakkı</span>
             <span id="quotaNum" class="quota-num">3 / 3</span>
           </div>
-          <div class="quota-track"><div id="quotaFill" class="quota-fill" style="width:100%;"></div></div>
+          <div class="quota-track"><div id="quotaFill" class="quota-fill"></div></div>
           <div id="quotaSub" class="quota-sub">Misafir · 3/gün (Üye: 20/gün)</div>
         </div>
         <div id="authBox" class="auth-row">
@@ -59,11 +67,13 @@
     <div class="main-area">
       <header class="topbar">
         <div class="topbar-left">
-          <button type="button" class="menu-btn" onclick="toggleSidebar(true)" aria-label="Menüyü aç">☰</button>
-          <strong id="topbarTitle">Maç Seçimi</strong>
+          <button type="button" class="menu-btn" onclick="toggleSidebar(true)" aria-label="Menüyü aç">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16" /></svg>
+          </button>
+          <strong id="topbarTitle">Maç seçimi</strong>
         </div>
-        <div style="display:flex; align-items:center; gap:8px; flex:0 0 auto;">
-          <span id="mobileQuotaBadge" class="badge mobile-only">Hak: 3/3</span>
+        <div class="topbar-right">
+          <span id="mobileQuotaBadge" class="badge mobile-only">Kalan hak: 3 / 3</span>
           <span id="statusBadge" class="badge hidden" role="status"></span>
         </div>
       </header>
@@ -72,13 +82,13 @@
         <section id="screenSelect">
           <div class="card">
             <div class="section-head">
-              <h1>Gelecek Maçlar</h1>
+              <h1>Gelecek maçlar</h1>
               <span class="sub">Maçı seç, sonraki ekranda onayla</span>
             </div>
             <div class="fx-toolbar">
-              <input id="fixtureSearch" type="search" placeholder="Takım ara…" oninput="onFixtureSearchInput()" />
+              <input id="fixtureSearch" type="search" placeholder="Takım ara" oninput="onFixtureSearchInput()" />
               <select id="fixtureLeagueSel" onchange="loadFixtures()">
-                <option value="ALL">Popüler Ligler &amp; UEFA</option>
+                <option value="ALL">Popüler ligler ve UEFA</option>
                 <option value="T1">Süper Lig</option>
                 <option value="E0">Premier League</option>
                 <option value="UCL">Şampiyonlar Ligi</option>
@@ -98,11 +108,11 @@
               <button type="button" class="btn-ghost" onclick="loadFixtures()">Yenile</button>
             </div>
             <div id="fixtureList" class="fx-list">
-              <div class="fx-empty">Fikstürler yükleniyor…</div>
+              <div class="fx-empty">Fikstürler yükleniyor</div>
             </div>
 
             <details>
-              <summary>Manuel Maç Seçimi</summary>
+              <summary>Manuel maç seçimi</summary>
               <div class="grid">
                 <div class="full">
                   <label for="leagueSel">Lig</label>
@@ -110,12 +120,12 @@
                 </div>
                 <div>
                   <label for="homeInput">Ev sahibi</label>
-                  <input id="homeInput" list="homeList" autocomplete="off" placeholder="Takım adı…" />
+                  <input id="homeInput" list="homeList" autocomplete="off" placeholder="Takım adı" />
                   <datalist id="homeList"></datalist>
                 </div>
                 <div>
                   <label for="awayInput">Deplasman</label>
-                  <input id="awayInput" list="awayList" autocomplete="off" placeholder="Takım adı…" />
+                  <input id="awayInput" list="awayList" autocomplete="off" placeholder="Takım adı" />
                   <datalist id="awayList"></datalist>
                 </div>
                 <div class="full">
@@ -123,8 +133,11 @@
                   <input id="kickoffInput" type="datetime-local" />
                 </div>
               </div>
-              <div style="margin-top:14px;">
-                <button type="button" class="btn" onclick="selectManualMatch()">Maçı Seç →</button>
+              <div class="manual-submit">
+                <button type="button" class="btn" onclick="selectManualMatch()">
+                  Maçı seç
+                  <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6" /></svg>
+                </button>
               </div>
             </details>
             <div id="selectErr" class="err hidden" role="alert"></div>
@@ -132,8 +145,11 @@
         </section>
 
         <section id="screenPredict" class="hidden">
-          <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; margin-bottom:14px; flex-wrap:wrap;">
-            <button type="button" id="newPredictionTopBtn" class="btn-ghost" onclick="showSelectScreen()">← Yeni Tahmin</button>
+          <div class="predict-bar">
+            <button type="button" id="newPredictionTopBtn" class="btn-ghost" onclick="showSelectScreen()">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6" /></svg>
+              Yeni tahmin
+            </button>
             <span id="predictQuotaHint" class="badge"></span>
           </div>
 
@@ -144,7 +160,7 @@
                 <span class="fx-dash">vs</span>
                 <span class="confirm-team"><span id="confAwayName">-</span><span id="confAwayLogo"></span></span>
               </div>
-              <span id="confMeta" class="sub"></span>
+              <span id="confMeta" class="meta-mono"></span>
             </div>
             <div class="grid">
               <div class="full">
@@ -154,7 +170,7 @@
             </div>
             <div class="confirm-actions">
               <button type="button" id="predictBtn" class="btn" onclick="runPredict(false)">Tahmin oluştur</button>
-              <span id="confirmNote" class="sub">1 tahmin hakkı kullanılır.</span>
+              <span id="confirmNote" class="sub">1 tahmin hakkı kullanılır</span>
             </div>
             <div id="predictErr" class="err hidden" role="alert"></div>
           </div>
@@ -162,18 +178,18 @@
           <div id="resultCard" class="card hidden">
             <div class="section-head">
               <div>
-                <h2 id="resTitle" style="font-size:1.2rem;"></h2>
-                <div id="resMeta" class="sub"></div>
+                <h2 id="resTitle" class="res-title"></h2>
+                <div id="resMeta" class="meta-mono"></div>
               </div>
-              <div>
+              <div class="res-badges">
                 <span id="badgeArgmax" class="pill"></span>
-                <span id="badgeBalanced" class="pill" style="border-color:var(--draw); background:var(--draw-soft);"></span>
+                <span id="badgeBalanced" class="pill pill-balanced"></span>
                 <span id="badgeSquad" class="pill"></span>
               </div>
             </div>
 
             <div id="resultModelTabs" class="model-tabs"></div>
-            <div id="resModelInfo" class="model-explain" style="margin-bottom:14px;"></div>
+            <div id="resModelInfo" class="model-explain"></div>
 
             <div id="view1x2">
               <div class="prob-bar">
@@ -183,24 +199,21 @@
               </div>
 
               <div class="odds-grid">
-                <div class="odd-box">
-                  <div class="odd-title">MS1 — Ev Sahibi</div>
+                <div id="oddBoxH" class="odd-box">
+                  <div class="odd-title">MS1 — Ev sahibi</div>
                   <div id="oddH" class="odd-val">-</div>
-                  <div id="probH" class="odd-prob">-</div>
                 </div>
-                <div class="odd-box">
+                <div id="oddBoxD" class="odd-box">
                   <div class="odd-title">MS0 — Beraberlik</div>
                   <div id="oddD" class="odd-val">-</div>
-                  <div id="probD" class="odd-prob">-</div>
                 </div>
-                <div class="odd-box">
+                <div id="oddBoxA" class="odd-box">
                   <div class="odd-title">MS2 — Deplasman</div>
                   <div id="oddA" class="odd-val">-</div>
-                  <div id="probA" class="odd-prob">-</div>
                 </div>
               </div>
 
-              <div id="drawMarginWrap" style="margin-top:12px;">
+              <div id="drawMarginWrap" class="draw-margin-wrap">
                 <div class="range-heading"><label for="drawMargin">Beraberlik duyarlılığı</label><output id="drawMarginVal" for="drawMargin">0.05</output></div>
                 <input id="drawMargin" type="range" min="0" max="0.40" step="0.01" value="0.05" oninput="onDrawMarginChange(this.value)" />
               </div>
@@ -211,7 +224,7 @@
                 <div id="barOuOver" class="seg-h"></div>
                 <div id="barOuUnder" class="seg-a"></div>
               </div>
-              <div id="ouMetaLine" class="sub" style="margin-bottom:10px;"></div>
+              <div id="ouMetaLine" class="meta-mono view-meta"></div>
               <div class="gr-sub-title">Maç toplam golü</div>
               <div id="ouLinesGrid" class="ou-grid"></div>
               <div class="gr-sub-title">Takım golleri</div>
@@ -220,12 +233,12 @@
 
             <div id="viewGoalRange" class="hidden">
               <div class="prob-bar">
-                <div id="barGr01" style="background:var(--away);"></div>
-                <div id="barGr23" style="background:var(--home);"></div>
-                <div id="barGr45" style="background:var(--draw);"></div>
-                <div id="barGr6p" style="background:var(--accent);"></div>
+                <div id="barGr01" class="seg-gr-01"></div>
+                <div id="barGr23" class="seg-gr-23"></div>
+                <div id="barGr45" class="seg-gr-45"></div>
+                <div id="barGr6p" class="seg-gr-6p"></div>
               </div>
-              <div id="grMetaLine" class="sub" style="margin-bottom:6px;"></div>
+              <div id="grMetaLine" class="meta-mono view-meta"></div>
               <div class="gr-sub-title">Gol aralıkları</div>
               <div id="grDisjointGrid" class="gr-disjoint-grid"></div>
               <div class="gr-sub-title">Diğer gol aralıkları</div>
@@ -239,9 +252,9 @@
                 <div id="barBttsYes" class="seg-h"></div>
                 <div id="barBttsNo" class="seg-a"></div>
               </div>
-              <div id="bttsMetaLine" class="sub" style="margin-bottom:10px;"></div>
+              <div id="bttsMetaLine" class="meta-mono view-meta"></div>
               <div id="bttsCardsGrid" class="ou-grid"></div>
-              <div class="gr-sub-title">Takım Gol Atma İhtimali</div>
+              <div class="gr-sub-title">Takım gol atma ihtimali</div>
               <div id="bttsTeamScoreGrid" class="ou-grid"></div>
               <div class="gr-sub-title">Gol senaryoları</div>
               <div id="bttsScenariosGrid" class="gr-disjoint-grid"></div>
@@ -259,14 +272,16 @@
               <summary class="lineup-summary">
                 <div>
                   <h2>Maç kadrosu</h2>
-                  <div id="lineupMeta" class="sub"></div>
+                  <div id="lineupMeta" class="meta-mono"></div>
                 </div>
-                <span class="pill lineup-toggle-hint" aria-hidden="true"></span>
+                <span class="pill lineup-toggle-hint" aria-hidden="true">
+                  <svg class="icon lineup-chevron" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6" /></svg>
+                </span>
               </summary>
-              <div style="margin-top:14px;">
-                <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:12px;">
+              <div class="lineup-body">
+                <div class="lineup-actions">
                   <button type="button" id="refreshLineupBtn" class="btn-ghost" onclick="refreshOfficialLineup()">Kadroyu yenile</button>
-                  <button type="button" id="recalcLineupBtn" class="btn" onclick="runPredict(true)">Kadroyla Güncelle (1 Hak)</button>
+                  <button type="button" id="recalcLineupBtn" class="btn" onclick="runPredict(true)">Kadroyla güncelle (1 hak)</button>
                 </div>
                 <div class="stats-grid" id="squadStatsGrid"></div>
                 <div class="squad-grid" id="squadColumns"></div>
@@ -282,13 +297,15 @@
     <div class="modal-card">
       <div class="section-head">
         <h2>Hesap</h2>
-        <button type="button" class="btn-ghost" onclick="closeAuthModal()">✕</button>
+        <button type="button" class="btn-ghost" onclick="closeAuthModal()" aria-label="Kapat">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12" /></svg>
+        </button>
       </div>
       <div class="tab-row">
-        <button type="button" id="tabLogin" class="tab-btn active" onclick="setAuthMode('login')">Giriş Yap</button>
-        <button type="button" id="tabReg" class="tab-btn" onclick="setAuthMode('register')">Kayıt Ol</button>
+        <button type="button" id="tabLogin" class="tab-btn active" onclick="setAuthMode('login')">Giriş yap</button>
+        <button type="button" id="tabReg" class="tab-btn" onclick="setAuthMode('register')">Kayıt ol</button>
       </div>
-      <div style="display:flex; flex-direction:column; gap:10px;">
+      <div class="modal-form">
         <div>
           <label for="authUser">Kullanıcı adı</label>
           <input id="authUser" autocomplete="username" placeholder="En az 3 karakter" />
@@ -297,9 +314,9 @@
           <label for="authPass">Şifre</label>
           <input id="authPass" type="password" autocomplete="current-password" placeholder="En az 4 karakter" />
         </div>
-        <div class="sub">Hesabınla geçmiş tahminlerine ulaşabilirsin.</div>
+        <div class="sub">Hesabınla geçmiş tahminlerine ulaşabilirsin</div>
         <div id="authErr" class="err hidden"></div>
-        <button type="button" id="authSubmitBtn" class="btn" onclick="submitAuth()">Giriş Yap</button>
+        <button type="button" id="authSubmitBtn" class="btn" onclick="submitAuth()">Giriş yap</button>
       </div>
     </div>
   </div>
