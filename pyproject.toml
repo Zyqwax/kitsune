@@ -7,6 +7,7 @@ name = "kitsune"
 version = "0.2.0"
 description = "Zaman kesimli (point-in-time) mac oncesi 1X2, Alt/Ust, Gol Araligi ve KG Var/Yok futbol tahmin platformu"
 readme = "README.md"
+license = { text = "MIT" }
 requires-python = ">=3.10"
 dependencies = [
     "numpy>=1.24",
